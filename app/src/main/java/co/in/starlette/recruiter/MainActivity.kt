@@ -804,11 +804,20 @@ private fun applyForCandidateJob(jobId: String, userId: String, token: String, n
     supabaseRestWrite("/rest/v1/job_applications", token, body, "POST")
 }
 
+private fun saveCandidateJob(jobId: String, userId: String, token: String) {
+    supabaseRestWrite("/rest/v1/saved_jobs", token, JSONObject().put("job_id", jobId).put("job_seeker_user_id", userId), "POST")
+}
+
+private fun unsaveCandidateJob(jobId: String, userId: String, token: String) {
+    supabaseRestWrite("/rest/v1/saved_jobs?job_id=eq.$jobId&job_seeker_user_id=eq.$userId", token, JSONObject(), "DELETE")
+}
+
 @Composable
 private fun JobSeekerWorkspace(userId: String, token: String) {
     var tab by remember { mutableStateOf("jobs") }
     var jobs by remember { mutableStateOf<List<CandidateJob>>(emptyList()) }
     var appliedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var savedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var applicationRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var selected by remember { mutableStateOf<CandidateJob?>(null) }
     var note by remember { mutableStateOf("") }
@@ -830,11 +839,13 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
             val result = withContext(Dispatchers.IO) {
                 val openJobs = loadOpenCandidateJobs(token)
                 val mine = supabaseRestGet("/rest/v1/job_applications?select=id,job_id,status,created_at,jobs(title,location)&job_seeker_user_id=eq.$userId&order=created_at.desc", token)
-                Pair(openJobs, mine)
+                val saved = supabaseRestGet("/rest/v1/saved_jobs?select=job_id&job_seeker_user_id=eq.$userId", token)
+                Triple(openJobs, mine, saved)
             }
             jobs = result.first
             applicationRows = (0 until result.second.length()).map { result.second.getJSONObject(it) }
             appliedIds = applicationRows.map { it.optString("job_id") }.toSet()
+            savedIds = (0 until result.third.length()).map { result.third.getJSONObject(it).optString("job_id") }.toSet()
             message = ""
         } catch (e: Exception) { message = e.message ?: "Could not load jobs." }
         finally { loading = false }
@@ -843,7 +854,7 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Your career workspace", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("jobs" to "Find Jobs", "mine" to "My Applications").forEach { item ->
+            listOf("jobs" to "Find Jobs", "saved" to "Saved Jobs", "mine" to "My Applications").forEach { item ->
                 Surface(Modifier.weight(1f).clickable { tab = item.first; selected = null }, color = if (tab == item.first) DeepPurple else Color.White, shape = RoundedCornerShape(13.dp)) {
                     Text(item.second, Modifier.padding(13.dp), color = if (tab == item.first) Color.White else Muted, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
@@ -859,12 +870,17 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
                 if (jobs.isEmpty()) Text("No open vacancies right now. Please check again later.", color = Muted, fontSize = 13.sp)
                 else if (filteredJobs.isEmpty()) Text("No jobs match your search. Try another keyword or filter.", color = Muted, fontSize = 13.sp)
                 filteredJobs.forEach { job ->
-                    Card(Modifier.fillMaxWidth().clickable { selected = job; note = "" }, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
-                        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(job.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            Text(job.location + " • " + job.type, color = Purple, fontSize = 12.sp)
-                            Text(job.qualification.ifBlank { "Qualification not specified" } + " • " + job.experience.ifBlank { "Experience not specified" }, color = Muted, fontSize = 11.sp)
-                            Text("View details  →", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).clickable { selected = job; note = "" }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(job.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                Text(job.location + " • " + job.type, color = Purple, fontSize = 12.sp)
+                                Text(job.qualification.ifBlank { "Qualification not specified" } + " • " + job.experience.ifBlank { "Experience not specified" }, color = Muted, fontSize = 11.sp)
+                                Text("View details  →", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            IconButton(onClick = { scope.launch { try { if (job.id in savedIds) { withContext(Dispatchers.IO) { unsaveCandidateJob(job.id, userId, token) }; savedIds = savedIds - job.id } else { withContext(Dispatchers.IO) { saveCandidateJob(job.id, userId, token) }; savedIds = savedIds + job.id }; message = "" } catch (e: Exception) { message = e.message ?: "Could not update saved job." } } }) {
+                                Icon(if (job.id in savedIds) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, contentDescription = "Save job", tint = Purple)
+                            }
                         }
                     }
                 }
@@ -879,12 +895,28 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
                         Text("Qualification: " + selected!!.qualification.ifBlank { "Not specified" }, color = Muted, fontSize = 12.sp)
                         Text("Experience: " + selected!!.experience.ifBlank { "Not specified" }, color = Muted, fontSize = 12.sp)
                         OutlinedTextField(note, { note = it }, label = { Text("Cover note (optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                        OutlinedButton(onClick = { scope.launch { try { if (selected!!.id in savedIds) { withContext(Dispatchers.IO) { unsaveCandidateJob(selected!!.id, userId, token) }; savedIds = savedIds - selected!!.id } else { withContext(Dispatchers.IO) { saveCandidateJob(selected!!.id, userId, token) }; savedIds = savedIds + selected!!.id }; message = "" } catch (e: Exception) { message = e.message ?: "Could not update saved job." } } }, modifier = Modifier.fillMaxWidth()) { Icon(if (selected!!.id in savedIds) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, contentDescription = null); Spacer(Modifier.width(6.dp)); Text(if (selected!!.id in savedIds) "Remove from Saved Jobs" else "Save Job") }
                         Button(onClick = {
                             if (selected!!.id in appliedIds) message = "You have already applied for this job."
                             else { busy = true; scope.launch { try { withContext(Dispatchers.IO) { applyForCandidateJob(selected!!.id, userId, token, note) }; message = "Application submitted successfully."; selected = null; tab = "mine"; refresh() } catch (e: Exception) { message = e.message ?: "Application failed." } finally { busy = false } } }
                         }, enabled = !busy && selected!!.id !in appliedIds, modifier = Modifier.fillMaxWidth()) {
                             Text(if (selected!!.id in appliedIds) "Already Applied" else if (busy) "Submitting..." else "Apply Now")
                         }
+                    }
+                }
+            }
+        } else if (tab == "saved") {
+            val savedJobs = jobs.filter { it.id in savedIds }
+            if (savedJobs.isEmpty()) Text("No saved open jobs yet. Bookmark a vacancy to keep it here.", color = Muted, fontSize = 13.sp)
+            savedJobs.forEach { job ->
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).clickable { selected = job; tab = "jobs"; note = "" }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(job.title, color = Ink, fontWeight = FontWeight.Bold)
+                            Text(job.location + " • " + job.type, color = Muted, fontSize = 12.sp)
+                            Text("View vacancy", color = Purple, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { scope.launch { try { withContext(Dispatchers.IO) { unsaveCandidateJob(job.id, userId, token) }; savedIds = savedIds - job.id } catch (e: Exception) { message = e.message ?: "Could not remove saved job." } } }) { Icon(Icons.Rounded.BookmarkRemove, contentDescription = "Remove saved job", tint = Purple) }
                     }
                 }
             }
