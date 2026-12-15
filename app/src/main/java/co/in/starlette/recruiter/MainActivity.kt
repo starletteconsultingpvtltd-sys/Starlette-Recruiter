@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -360,7 +361,7 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
         }
         if (accountState?.role == "job_seeker" && accountState?.accountStatus == "active" && loadError.isBlank() && !loading) {
             Spacer(Modifier.height(22.dp))
-            JobSeekerProfileEditor(userId = userId, token = accessToken)
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { JobSeekerProfileEditor(userId = userId, token = accessToken); JobSeekerWorkspace(userId = userId, token = accessToken) }
         }
         if (accountState?.role == "employer" && accountState?.employerStatus == "pending" && loadError.isBlank() && !loading) {
             Spacer(Modifier.height(22.dp))
@@ -734,6 +735,141 @@ private fun supabaseRestWrite(path: String, token: String, body: JSONObject, met
     } finally { c.disconnect() }
 }
 
+
+private data class EmployerApplicant(
+    val id: String, val jobId: String, val candidateId: String, val status: String,
+    val jobTitle: String, val name: String, val phone: String, val city: String,
+    val education: String, val skills: String, val experience: String, val resumeUrl: String
+)
+
+private fun loadEmployerApplicants(userId: String, token: String): List<EmployerApplicant> {
+    val rows = supabaseRestGet("/rest/v1/job_applications?select=id,job_id,job_seeker_user_id,status,jobs(title),job_seeker_profiles(full_name,phone,city,education,skills,experience_years,resume_url)&jobs.employer_user_id=eq.$userId&order=created_at.desc", token)
+    return (0 until rows.length()).map { i ->
+        val r = rows.getJSONObject(i)
+        val profile = r.optJSONObject("job_seeker_profiles") ?: JSONObject()
+        val job = r.optJSONObject("jobs") ?: JSONObject()
+        EmployerApplicant(
+            r.optString("id"), r.optString("job_id"), r.optString("job_seeker_user_id"),
+            r.optString("status", "applied"), job.optString("title", "Job"),
+            profile.optString("full_name", "Candidate"), profile.optString("phone"),
+            profile.optString("city"), profile.optString("education"),
+            profile.optJSONArray("skills")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }.orEmpty(),
+            profile.opt("experience_years")?.toString().orEmpty(), profile.optString("resume_url")
+        )
+    }
+}
+
+private fun updateApplicantStatus(applicationId: String, token: String, status: String) {
+    supabaseRestWrite("/rest/v1/job_applications?id=eq.$applicationId", token, JSONObject().put("status", status), "PATCH")
+}
+
+private data class CandidateJob(val id: String, val title: String, val description: String, val location: String, val type: String, val salaryMin: String, val salaryMax: String, val openings: String, val qualification: String, val experience: String)
+
+private fun loadOpenCandidateJobs(token: String): List<CandidateJob> {
+    val rows = supabaseRestGet("/rest/v1/jobs?select=id,title,description,location,employment_type,salary_min,salary_max,openings,qualification,experience_required&status=eq.open&order=created_at.desc", token)
+    return (0 until rows.length()).map { i ->
+        val r = rows.getJSONObject(i)
+        CandidateJob(r.optString("id"), r.optString("title"), r.optString("description"), r.optString("location"), r.optString("employment_type"),
+            r.opt("salary_min").takeUnless { it == null || it == JSONObject.NULL }?.toString().orEmpty(),
+            r.opt("salary_max").takeUnless { it == null || it == JSONObject.NULL }?.toString().orEmpty(),
+            r.optInt("openings", 1).toString(), r.optString("qualification"), r.optString("experience_required"))
+    }
+}
+
+private fun applyForCandidateJob(jobId: String, userId: String, token: String, note: String) {
+    val body = JSONObject().put("job_id", jobId).put("job_seeker_user_id", userId).put("cover_note", note.trim())
+    supabaseRestWrite("/rest/v1/job_applications", token, body, "POST")
+}
+
+@Composable
+private fun JobSeekerWorkspace(userId: String, token: String) {
+    var tab by remember { mutableStateOf("jobs") }
+    var jobs by remember { mutableStateOf<List<CandidateJob>>(emptyList()) }
+    var appliedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var applicationRows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var selected by remember { mutableStateOf<CandidateJob?>(null) }
+    var note by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    suspend fun refresh() {
+        loading = true
+        try {
+            val result = withContext(Dispatchers.IO) {
+                val openJobs = loadOpenCandidateJobs(token)
+                val mine = supabaseRestGet("/rest/v1/job_applications?select=id,job_id,status,created_at,jobs(title,location)&job_seeker_user_id=eq.$userId&order=created_at.desc", token)
+                Pair(openJobs, mine)
+            }
+            jobs = result.first
+            applicationRows = (0 until result.second.length()).map { result.second.getJSONObject(it) }
+            appliedIds = applicationRows.map { it.optString("job_id") }.toSet()
+            message = ""
+        } catch (e: Exception) { message = e.message ?: "Could not load jobs." }
+        finally { loading = false }
+    }
+    LaunchedEffect(userId, token) { refresh() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Your career workspace", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("jobs" to "Find Jobs", "mine" to "My Applications").forEach { item ->
+                Surface(Modifier.weight(1f).clickable { tab = item.first; selected = null }, color = if (tab == item.first) DeepPurple else Color.White, shape = RoundedCornerShape(13.dp)) {
+                    Text(item.second, Modifier.padding(13.dp), color = if (tab == item.first) Color.White else Muted, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = { scope.launch { refresh() } }, enabled = !loading) { Text("Refresh") } }
+        if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+        else if (tab == "jobs") {
+            if (selected == null) {
+                if (jobs.isEmpty()) Text("No open vacancies right now. Please check again later.", color = Muted, fontSize = 13.sp)
+                jobs.forEach { job ->
+                    Card(Modifier.fillMaxWidth().clickable { selected = job; note = "" }, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(job.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(job.location + " • " + job.type, color = Purple, fontSize = 12.sp)
+                            Text(job.qualification.ifBlank { "Qualification not specified" } + " • " + job.experience.ifBlank { "Experience not specified" }, color = Muted, fontSize = 11.sp)
+                            Text("View details  →", color = Purple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            } else {
+                TextButton(onClick = { selected = null }) { Text("← Back to jobs") }
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(20.dp)) {
+                    Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text(selected!!.title, color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        Text(selected!!.location + " • " + selected!!.type + " • " + selected!!.openings + " opening(s)", color = Purple, fontSize = 12.sp)
+                        Text("Salary: " + selected!!.salaryMin.ifBlank { "Not specified" } + " - " + selected!!.salaryMax.ifBlank { "Not specified" }, color = Muted, fontSize = 12.sp)
+                        Text(selected!!.description, color = Ink, fontSize = 13.sp)
+                        Text("Qualification: " + selected!!.qualification.ifBlank { "Not specified" }, color = Muted, fontSize = 12.sp)
+                        Text("Experience: " + selected!!.experience.ifBlank { "Not specified" }, color = Muted, fontSize = 12.sp)
+                        OutlinedTextField(note, { note = it }, label = { Text("Cover note (optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                        Button(onClick = {
+                            if (selected!!.id in appliedIds) message = "You have already applied for this job."
+                            else { busy = true; scope.launch { try { withContext(Dispatchers.IO) { applyForCandidateJob(selected!!.id, userId, token, note) }; message = "Application submitted successfully."; selected = null; tab = "mine"; refresh() } catch (e: Exception) { message = e.message ?: "Application failed." } finally { busy = false } } }
+                        }, enabled = !busy && selected!!.id !in appliedIds, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (selected!!.id in appliedIds) "Already Applied" else if (busy) "Submitting..." else "Apply Now")
+                        }
+                    }
+                }
+            }
+        } else {
+            if (applicationRows.isEmpty()) Text("You have not applied to any jobs yet.", color = Muted, fontSize = 13.sp)
+            applicationRows.forEach { app ->
+                val job = app.optJSONObject("jobs") ?: JSONObject()
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(job.optString("title", "Job"), color = Ink, fontWeight = FontWeight.Bold)
+                        Text(job.optString("location"), color = Muted, fontSize = 12.sp)
+                        AssistChip(onClick = {}, label = { Text(app.optString("status", "applied").replaceFirstChar { it.uppercase() }) })
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EmployerJobsDashboard(userId: String, token: String) {
     var jobs by remember { mutableStateOf<List<EmployerJob>>(emptyList()) }
@@ -752,7 +888,10 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
     var experience by remember { mutableStateOf("") }
     var qualification by remember { mutableStateOf("") }
     var skills by remember { mutableStateOf("") }
+    var applicantRows by remember { mutableStateOf<List<EmployerApplicant>>(emptyList()) }
+    var applicantsLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     suspend fun refreshJobs() {
         loading = true
@@ -772,7 +911,7 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
             IconButton(onClick = { scope.launch { refreshJobs() } }, enabled = !loading) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Purple) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            listOf("home" to "Home", "post" to "Post a Job", "list" to "Posted Jobs").forEach { item ->
+            listOf("home" to "Home", "post" to "Post a Job", "list" to "Posted Jobs", "applicants" to "Applicants").forEach { item ->
                 val selected = screen == item.first
                 Surface(Modifier.weight(1f).clickable { screen = item.first; message = ""; if (item.first == "post" && editingId.isBlank()) clearForm() }, shape = RoundedCornerShape(13.dp), color = if (selected) DeepPurple else Color.White) {
                     Text(item.second, Modifier.padding(horizontal = 3.dp, vertical = 13.dp), color = if (selected) Color.White else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -820,6 +959,40 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
                 }
             }
         }
+
+        if (screen == "applicants") {
+            LaunchedEffect(userId, token) {
+                applicantsLoading = true
+                try { applicantRows = withContext(Dispatchers.IO) { loadEmployerApplicants(userId, token) }; message = "" }
+                catch (e: Exception) { message = e.message ?: "Could not load applicants." }
+                finally { applicantsLoading = false }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column { Text("Applicants", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold); Text(applicantRows.size.toString() + " applications received", color = Muted, fontSize = 12.sp) }
+                OutlinedButton(onClick = { scope.launch { applicantsLoading = true; try { applicantRows = withContext(Dispatchers.IO) { loadEmployerApplicants(userId, token) }; message = "" } catch (e: Exception) { message = e.message ?: "Refresh failed." } finally { applicantsLoading = false } } }, enabled = !applicantsLoading) { Text("Refresh") }
+            }
+            if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            if (applicantsLoading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            else if (applicantRows.isEmpty()) Text("No applications yet. Applicants will appear here when candidates apply to your open jobs.", color = Muted, fontSize = 13.sp)
+            applicantRows.forEach { applicant ->
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(applicant.name, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(applicant.jobTitle, color = Purple, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text(listOf(applicant.city, applicant.education, if (applicant.experience.isNotBlank()) applicant.experience + " years exp." else "").filter { it.isNotBlank() }.joinToString(" • "), color = Muted, fontSize = 11.sp)
+                        if (applicant.phone.isNotBlank()) Text("Phone: " + applicant.phone, color = Ink, fontSize = 12.sp)
+                        if (applicant.skills.isNotBlank()) Text("Skills: " + applicant.skills, color = Muted, fontSize = 12.sp)
+                        AssistChip(onClick = {}, label = { Text(applicant.status.replaceFirstChar { it.uppercase() }) })
+                        if (applicant.resumeUrl.isNotBlank()) TextButton(onClick = { try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(applicant.resumeUrl))) } catch (_: Exception) { message = "No app available to open this resume link." } }) { Text("Open Resume", maxLines = 1) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { scope.launch { try { withContext(Dispatchers.IO) { updateApplicantStatus(applicant.id, token, "shortlisted") }; applicantRows = applicantRows.map { if (it.id == applicant.id) it.copy(status = "shortlisted") else it } } catch (e: Exception) { message = e.message ?: "Could not update applicant." } } }, enabled = applicant.status != "shortlisted", modifier = Modifier.weight(1f)) { Text("Shortlist") }
+                            OutlinedButton(onClick = { scope.launch { try { withContext(Dispatchers.IO) { updateApplicantStatus(applicant.id, token, "rejected") }; applicantRows = applicantRows.map { if (it.id == applicant.id) it.copy(status = "rejected") else it } } catch (e: Exception) { message = e.message ?: "Could not update applicant." } } }, enabled = applicant.status != "rejected", modifier = Modifier.weight(1f)) { Text("Reject") }
+                        }
+                    }
+                }
+            }
+        }
+
         if (screen == "list") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column { Text("Posted Jobs", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold); Text(jobs.size.toString() + " vacancies in your account", color = Muted, fontSize = 12.sp) }; OutlinedButton(onClick = { scope.launch { refreshJobs() } }, enabled = !loading) { Text("Refresh") } }
             if (message.isNotBlank()) Text(message, color = if (message.contains("failed", true) || message.contains("could not", true)) MaterialTheme.colorScheme.error else Purple, fontSize = 12.sp)
