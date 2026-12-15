@@ -221,10 +221,14 @@ private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: 
         }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(15.dp)) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) else Text(if (isSignUp) "Create Account" else "Login")
         }
+        if (!isSignUp) TextButton(onClick = {
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) message = "Enter your registered email first."
+            else { busy = true; message = ""; scope.launch { try { withContext(Dispatchers.IO) { supabaseAuthRequest("/auth/v1/recover", JSONObject().put("email", email)) }; message = "Password reset email sent. Check your inbox and spam folder." } catch (e: Exception) { message = e.message ?: "Could not send password reset email." } finally { busy = false } } }
+        }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("Forgot password?") }
         if (!adminLogin) TextButton(onClick = { isSignUp = !isSignUp; message = "" }, modifier = Modifier.fillMaxWidth()) {
             Text(if (isSignUp) "Already have an account? Login" else "New here? Create an account")
         } else Text("Super Admin sign-up is disabled. Use the owner-created admin account.", color = Muted, fontSize = 12.sp)
-        if (message.isNotBlank()) Text(message, color = if (message.startsWith("Account created")) Purple else MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+        if (message.isNotBlank()) Text(message, color = if (message.startsWith("Account created") || message.startsWith("Password reset email sent")) Purple else MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(12.dp))
         Text("Use your email address and password. New accounts may need email verification before login.", color = Muted, fontSize = 12.sp)
     }
