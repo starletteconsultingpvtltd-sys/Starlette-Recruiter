@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -890,6 +891,7 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
     var applicantRows by remember { mutableStateOf<List<EmployerApplicant>>(emptyList()) }
     var applicantsLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     suspend fun refreshJobs() {
         loading = true
@@ -981,7 +983,7 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
                         if (applicant.phone.isNotBlank()) Text("Phone: " + applicant.phone, color = Ink, fontSize = 12.sp)
                         if (applicant.skills.isNotBlank()) Text("Skills: " + applicant.skills, color = Muted, fontSize = 12.sp)
                         AssistChip(onClick = {}, label = { Text(applicant.status.replaceFirstChar { it.uppercase() }) })
-                        if (applicant.resumeUrl.isNotBlank()) TextButton(onClick = { val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(applicant.resumeUrl)); /* opened by system */ }) { Text("Resume link: " + applicant.resumeUrl, maxLines = 1) }
+                        if (applicant.resumeUrl.isNotBlank()) TextButton(onClick = { try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(applicant.resumeUrl))) } catch (_: Exception) { message = "No app available to open this resume link." } }) { Text("Open Resume", maxLines = 1) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { scope.launch { try { withContext(Dispatchers.IO) { updateApplicantStatus(applicant.id, token, "shortlisted") }; applicantRows = applicantRows.map { if (it.id == applicant.id) it.copy(status = "shortlisted") else it } } catch (e: Exception) { message = e.message ?: "Could not update applicant." } } }, enabled = applicant.status != "shortlisted", modifier = Modifier.weight(1f)) { Text("Shortlist") }
                             OutlinedButton(onClick = { scope.launch { try { withContext(Dispatchers.IO) { updateApplicantStatus(applicant.id, token, "rejected") }; applicantRows = applicantRows.map { if (it.id == applicant.id) it.copy(status = "rejected") else it } } catch (e: Exception) { message = e.message ?: "Could not update applicant." } } }, enabled = applicant.status != "rejected", modifier = Modifier.weight(1f)) { Text("Reject") }
