@@ -505,7 +505,6 @@ private fun adminReviewEmployer(adminId: String, targetId: String, token: String
     val employerBody = JSONObject()
         .put("approval_status", decision)
         .put("rejection_reason", if (decision == "rejected") reason else JSONObject.NULL)
-        .put("reviewed_at", java.time.Instant.now().toString())
         .put("reviewed_by", adminId)
     supabaseRestPatch("/rest/v1/employer_profiles?user_id=eq.$targetId", token, employerBody)
     val accountBody = JSONObject().put("account_status", if (decision == "approved") "active" else "rejected")
