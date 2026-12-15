@@ -255,7 +255,13 @@ private fun supabaseRestGet(path: String, token: String): org.json.JSONArray {
         val status = connection.responseCode
         val stream = if (status in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (status !in 200..299) throw IllegalStateException("Could not load account profile ($status).")
+        if (status !in 200..299) {
+            val detail = try {
+                val error = JSONObject(text)
+                error.optString("message").ifBlank { error.optString("details").ifBlank { error.optString("hint").ifBlank { text } } }
+            } catch (_: Exception) { text }
+            throw IllegalStateException("Could not load account profile ($status): " + detail.take(260))
+        }
         return org.json.JSONArray(text)
     } finally { connection.disconnect() }
 }
@@ -282,9 +288,15 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
             }
             IconButton(onClick = onLogout) { Icon(Icons.Rounded.Logout, contentDescription = "Logout", tint = Purple) }
         }
-        Spacer(Modifier.height(30.dp))
-        Text("Welcome to Starlette", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Text("Your account status is checked directly from Supabase.", color = Muted)
+        Spacer(Modifier.height(22.dp))
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFEDE4FF))) {
+            Column(Modifier.padding(20.dp)) {
+                Text("YOUR CAREER SPACE", color = Purple, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+                Spacer(Modifier.height(7.dp))
+                Text("Welcome to Starlette", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                Text("Your account and access are securely verified.", color = Muted, fontSize = 12.sp)
+            }
+        }
         Spacer(Modifier.height(22.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(20.dp)) {
