@@ -606,9 +606,24 @@ private fun supabaseRestPatch(path: String, token: String, body: JSONObject) {
     } finally { c.disconnect() }
 }
 
+private data class AdminAccount(val id: String, val email: String, val role: String, val status: String)
+
+private fun loadAdminAccounts(token: String): List<AdminAccount> {
+    val rows = supabaseRestGet("/rest/v1/profiles?select=id,email,role,account_status&role=in.(job_seeker,employer)&order=created_at.desc", token)
+    return (0 until rows.length()).map { i -> rows.getJSONObject(i).let { AdminAccount(it.optString("id"), it.optString("email"), it.optString("role"), it.optString("account_status")) } }
+}
+
+private fun updateAdminAccountStatus(userId: String, token: String, status: String) {
+    supabaseRestWrite("/rest/v1/profiles?id=eq.$userId", token, JSONObject().put("account_status", status), "PATCH")
+}
+
 @Composable
 private fun AdminApprovalDashboard(adminUserId: String, token: String) {
     var employers by remember { mutableStateOf<List<PendingEmployer>>(emptyList()) }
+    var accounts by remember { mutableStateOf<List<AdminAccount>>(emptyList()) }
+    var accountSearch by remember { mutableStateOf("") }
+    var accountBusyId by remember { mutableStateOf("") }
+    val filteredAccounts = accounts.filter { (it.email + " " + it.role + " " + it.status).contains(accountSearch, ignoreCase = true) }
     var loading by remember { mutableStateOf(true) }
     var busyId by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
@@ -616,7 +631,10 @@ private fun AdminApprovalDashboard(adminUserId: String, token: String) {
     val scope = rememberCoroutineScope()
     suspend fun refresh() {
         loading = true
-        try { employers = withContext(Dispatchers.IO) { loadPendingEmployers(token) }; message = "" }
+        try {
+            val data = withContext(Dispatchers.IO) { Pair(loadPendingEmployers(token), loadAdminAccounts(token)) }
+            employers = data.first; accounts = data.second; message = ""
+        }
         catch (e: Exception) { message = e.message ?: "Could not load pending employers." }
         finally { loading = false }
     }
@@ -661,6 +679,27 @@ private fun AdminApprovalDashboard(adminUserId: String, token: String) {
                                 }
                             }
                         }, enabled = busyId.isBlank(), modifier = Modifier.weight(1f)) { Text("Reject") }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Divider(color = Color(0xFFEAE5F2))
+        Text("Account Management", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("Manage candidate and employer access. Super Admin accounts are protected.", color = Muted, fontSize = 12.sp)
+        OutlinedTextField(value = accountSearch, onValueChange = { accountSearch = it }, label = { Text("Search email or role") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Text("${accounts.size} user accounts", color = Muted, fontSize = 12.sp)
+        filteredAccounts.forEach { account ->
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(15.dp)) {
+                Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(account.email.ifBlank { "No email" }, color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(account.role.replace("_", " ").replaceFirstChar { it.uppercase() } + " • " + account.status.uppercase(), color = Muted, fontSize = 11.sp)
+                    }
+                    if (account.status == "suspended") {
+                        OutlinedButton(onClick = { accountBusyId = account.id; scope.launch { try { withContext(Dispatchers.IO) { updateAdminAccountStatus(account.id, token, "active") }; accounts = accounts.map { if (it.id == account.id) it.copy(status = "active") else it }; message = "Account reactivated." } catch (e: Exception) { message = e.message ?: "Could not reactivate account." } finally { accountBusyId = "" } } }, enabled = accountBusyId.isBlank()) { Text(if (accountBusyId == account.id) "Wait" else "Reactivate") }
+                    } else {
+                        OutlinedButton(onClick = { accountBusyId = account.id; scope.launch { try { withContext(Dispatchers.IO) { updateAdminAccountStatus(account.id, token, "suspended") }; accounts = accounts.map { if (it.id == account.id) it.copy(status = "suspended") else it }; message = "Account suspended." } catch (e: Exception) { message = e.message ?: "Could not suspend account." } finally { accountBusyId = "" } } }, enabled = accountBusyId.isBlank()) { Text(if (accountBusyId == account.id) "Wait" else "Suspend") }
                     }
                 }
             }
