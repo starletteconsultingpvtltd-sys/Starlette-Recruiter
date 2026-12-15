@@ -166,7 +166,7 @@ private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: 
                 busy = true; message = ""
                 scope.launch {
                     try {
-                        val result = withContext(Dispatchers.IO) { if (isSignUp) createEmailAccount(email, password) else loginWithEmail(email, password) }
+                        val result = withContext(Dispatchers.IO) { if (isSignUp) createEmailAccount(email, password, role) else loginWithEmail(email, password) }
                         if (result.first.isBlank()) { message = "Account created. Verify your email, then log in."; isSignUp = false }
                         else onAuthenticated(email, result.first)
                     } catch (e: Exception) { message = e.message ?: "Authentication failed. Please try again." }
@@ -184,8 +184,11 @@ private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: 
         Text("Use your email address and password. New accounts may need email verification before login.", color = Muted, fontSize = 12.sp)
     }
 }
-private fun createEmailAccount(email: String, password: String): Pair<String, String> {
-    val response = supabaseAuthRequest("/auth/v1/signup", JSONObject().put("email", email).put("password", password))
+private fun createEmailAccount(email: String, password: String, selectedRole: String): Pair<String, String> {
+    val databaseRole = if (selectedRole == "HR / Employer") "employer" else "job_seeker"
+    val metadata = JSONObject().put("role", databaseRole)
+    val body = JSONObject().put("email", email).put("password", password).put("data", metadata)
+    val response = supabaseAuthRequest("/auth/v1/signup", body)
     return Pair(response.optString("access_token"), response.optJSONObject("user")?.optString("id").orEmpty())
 }
 private fun loginWithEmail(email: String, password: String): Pair<String, String> {
