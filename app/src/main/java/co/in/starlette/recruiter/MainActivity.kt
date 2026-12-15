@@ -91,33 +91,70 @@ private fun BrandLockup() {
 @Composable
 private fun WelcomeScreen(onRole: (String) -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFFF0E7FF), Color(0xFFFCFBFF), Color(0xFFF8F6FC))))
+            .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(16.dp))
         BrandLockup()
-        Spacer(Modifier.height(34.dp))
-        Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFEDE3FF), Color(0xFFF8F4FF))), RoundedCornerShape(30.dp)))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.WorkOutline, contentDescription = null, tint = Purple, modifier = Modifier.size(55.dp))
-                Spacer(Modifier.height(10.dp))
-                Text("Your next opportunity starts here", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text("Connect people with possibilities", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(28.dp))
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp),
+            colors = CardDefaults.cardColors(containerColor = DeepPurple),
+            elevation = CardDefaults.cardElevation(defaultElevation = 7.dp)) {
+            Box(Modifier.fillMaxWidth().background(
+                Brush.linearGradient(listOf(Color(0xFF7544D2), Color(0xFF35146F)))
+            ).padding(24.dp)) {
+                Column {
+                    Surface(color = Color.White.copy(alpha = 0.16f), shape = RoundedCornerShape(30.dp)) {
+                        Text("CAREERS  •  TALENT  •  OPPORTUNITY", color = Color.White,
+                            fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
+                    }
+                    Spacer(Modifier.height(19.dp))
+                    Text("Find your next\nbig opportunity.", color = Color.White,
+                        fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(9.dp))
+                    Text("Discover talent, grow teams and move careers forward.",
+                        color = Color(0xFFE9DFFF), fontSize = 13.sp, lineHeight = 19.sp)
+                    Spacer(Modifier.height(20.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null,
+                            tint = Color(0xFFFFD98A), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Shine like a star", color = Color.White,
+                            fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(30.dp))
-        Text("Continue as", color = Ink, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        Text("Choose how you want to use Starlette Recruiter", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(18.dp))
-        RoleCard("Job Seeker", "Discover jobs and track applications", Icons.Rounded.PersonSearch) { onRole("Job Seeker") }
-        RoleCard("HR / Employer", "Post vacancies and find great talent", Icons.Rounded.BusinessCenter) { onRole("HR / Employer") }
-        Spacer(Modifier.height(18.dp))
-        Text("Simple email and password login", color = Purple, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = { onRole("Super Admin") }) { Text("Super Admin Login", color = Purple, fontWeight = FontWeight.SemiBold) }
-        Text("Admin account is created securely by the platform owner.", color = Muted, fontSize = 11.sp)
+        Spacer(Modifier.height(27.dp))
+        Column(Modifier.fillMaxWidth()) {
+            Text("Get started", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Choose how you want to use Starlette Recruiter", color = Muted, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(14.dp))
+        RoleCard("Job Seeker", "Explore jobs and build your career profile", Icons.Rounded.PersonSearch) { onRole("Job Seeker") }
+        RoleCard("HR / Employer", "Publish vacancies and discover great talent", Icons.Rounded.BusinessCenter) { onRole("HR / Employer") }
         Spacer(Modifier.height(12.dp))
-        Text("By continuing, you agree to our Terms & Privacy Policy", color = Muted, fontSize = 10.sp)
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White)) {
+            Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null,
+                    tint = Purple, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Platform administrator", color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Secure access for Starlette team", color = Muted, fontSize = 11.sp)
+                }
+                TextButton(onClick = { onRole("Super Admin") }) {
+                    Text("Login", color = Purple, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Secure email login  •  Simple hiring  •  Better careers", color = Muted, fontSize = 10.sp)
+        Spacer(Modifier.height(10.dp))
     }
 }
 
