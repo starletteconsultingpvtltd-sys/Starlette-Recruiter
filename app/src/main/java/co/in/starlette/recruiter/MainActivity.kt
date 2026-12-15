@@ -643,8 +643,8 @@ private fun saveEmployerJob(
         .put("description", description.trim())
         .put("location", location.trim())
         .put("employment_type", employmentType)
-        .put("salary_min", salaryMin.toDoubleOrNull()?.let { org.json.JSONObject.numberToString(it) } ?: JSONObject.NULL)
-        .put("salary_max", salaryMax.toDoubleOrNull()?.let { org.json.JSONObject.numberToString(it) } ?: JSONObject.NULL)
+        .put("salary_min", salaryMin.toDoubleOrNull() ?: JSONObject.NULL)
+        .put("salary_max", salaryMax.toDoubleOrNull() ?: JSONObject.NULL)
         .put("openings", openings.toIntOrNull() ?: 1)
         .put("experience_required", experience.trim())
         .put("qualification", qualification.trim())
@@ -744,9 +744,16 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
             field(description, { description = it }, "Job description *", 4)
             field(location, { location = it }, "Job location *")
             Text("Employment type", color = Muted, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Full-time", "Part-time", "Contract", "Internship").forEach { type ->
-                    FilterChip(selected = employmentType == type, onClick = { employmentType = type }, label = { Text(type, fontSize = 11.sp) })
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Full-time", "Part-time").forEach { type ->
+                        FilterChip(selected = employmentType == type, onClick = { employmentType = type }, label = { Text(type, fontSize = 11.sp) })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Contract", "Internship").forEach { type ->
+                        FilterChip(selected = employmentType == type, onClick = { employmentType = type }, label = { Text(type, fontSize = 11.sp) })
+                    }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
