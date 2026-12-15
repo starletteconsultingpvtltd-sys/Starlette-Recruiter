@@ -1,4 +1,4 @@
-package co.in.starlette.recruiter
+package co.starlette.recruiter
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
