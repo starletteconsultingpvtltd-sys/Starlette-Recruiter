@@ -2,6 +2,7 @@ package co.starlette.recruiter
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -792,7 +793,15 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
     var loading by remember { mutableStateOf(true) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var jobSearch by remember { mutableStateOf("") }
+    var typeFilter by remember { mutableStateOf("All") }
+    val filteredJobs = jobs.filter { job ->
+        val query = jobSearch.trim().lowercase()
+        (query.isBlank() || job.title.lowercase().contains(query) || job.location.lowercase().contains(query) || job.qualification.lowercase().contains(query) || job.description.lowercase().contains(query)) &&
+            (typeFilter == "All" || job.type.equals(typeFilter, ignoreCase = true))
+    }
     val scope = rememberCoroutineScope()
+    BackHandler(enabled = selected != null) { selected = null }
     suspend fun refresh() {
         loading = true
         try {
@@ -823,8 +832,11 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
         if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         else if (tab == "jobs") {
             if (selected == null) {
+                OutlinedTextField(value = jobSearch, onValueChange = { jobSearch = it }, label = { Text("Search job, skill or city") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp), leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("All", "Full-time", "Part-time", "Contract", "Internship").forEach { type -> FilterChip(selected = typeFilter == type, onClick = { typeFilter = type }, label = { Text(type, fontSize = 10.sp) }) } }
                 if (jobs.isEmpty()) Text("No open vacancies right now. Please check again later.", color = Muted, fontSize = 13.sp)
-                jobs.forEach { job ->
+                else if (filteredJobs.isEmpty()) Text("No jobs match your search. Try another keyword or filter.", color = Muted, fontSize = 13.sp)
+                filteredJobs.forEach { job ->
                     Card(Modifier.fillMaxWidth().clickable { selected = job; note = "" }, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
                         Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(job.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -890,7 +902,15 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
     var skills by remember { mutableStateOf("") }
     var applicantRows by remember { mutableStateOf<List<EmployerApplicant>>(emptyList()) }
     var applicantsLoading by remember { mutableStateOf(false) }
+    var applicantSearch by remember { mutableStateOf("") }
+    var applicantStatusFilter by remember { mutableStateOf("All") }
+    val filteredApplicants = applicantRows.filter { applicant ->
+        val query = applicantSearch.trim().lowercase()
+        (query.isBlank() || applicant.name.lowercase().contains(query) || applicant.jobTitle.lowercase().contains(query) || applicant.city.lowercase().contains(query) || applicant.skills.lowercase().contains(query)) &&
+            (applicantStatusFilter == "All" || applicant.status.equals(applicantStatusFilter, ignoreCase = true))
+    }
     val scope = rememberCoroutineScope()
+    BackHandler(enabled = screen != "home") { screen = "home"; message = "" }
     val context = LocalContext.current
 
     suspend fun refreshJobs() {
@@ -974,7 +994,12 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
             if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
             if (applicantsLoading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             else if (applicantRows.isEmpty()) Text("No applications yet. Applicants will appear here when candidates apply to your open jobs.", color = Muted, fontSize = 13.sp)
-            applicantRows.forEach { applicant ->
+            else {
+                OutlinedTextField(value = applicantSearch, onValueChange = { applicantSearch = it }, label = { Text("Search candidate, job, city or skill") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp), leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("All", "applied", "shortlisted", "rejected").forEach { status -> FilterChip(selected = applicantStatusFilter == status, onClick = { applicantStatusFilter = status }, label = { Text(status.replaceFirstChar { it.uppercase() }, fontSize = 10.sp) }) } }
+                if (filteredApplicants.isEmpty()) Text("No applicants match this search or status.", color = Muted, fontSize = 13.sp)
+            }
+            filteredApplicants.forEach { applicant ->
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(applicant.name, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
