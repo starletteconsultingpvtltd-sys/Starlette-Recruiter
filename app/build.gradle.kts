@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "co.in.starlette.recruiter"
+    namespace = "co.starlette.recruiter"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "co.in.starlette.recruiter"
+        applicationId = "co.starlette.recruiter"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
