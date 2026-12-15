@@ -301,7 +301,90 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
             }
         }
         Spacer(Modifier.height(20.dp))
+        if (accountState?.role == "job_seeker" && accountState?.accountStatus == "active" && loadError.isBlank() && !loading) {
+            Spacer(Modifier.height(22.dp))
+            JobSeekerProfileEditor(userId = userId, token = accessToken)
+        }
+        Spacer(Modifier.height(20.dp))
         Text("Secure account verification", color = Purple, fontWeight = FontWeight.SemiBold)
         Text("The app reads the signed-in user's database role and approval status. Public sign-up cannot create a Super Admin account. Final production security and admin approval actions still need to be completed.", color = Muted, fontSize = 12.sp)
+    }
+}
+
+private fun saveJobSeekerProfile(userId: String, token: String, fullName: String, phone: String, city: String, state: String, education: String, skills: String, experience: String, resumeUrl: String) {
+    val body = JSONObject()
+        .put("full_name", fullName)
+        .put("phone", phone)
+        .put("city", city)
+        .put("state", state)
+        .put("education", education)
+        .put("skills", org.json.JSONArray(skills.split(",").map { it.trim() }.filter { it.isNotBlank() }))
+        .put("experience_years", experience.toDoubleOrNull() ?: 0.0)
+        .put("resume_url", resumeUrl.ifBlank { JSONObject.NULL })
+    val connection = (URL("$SUPABASE_URL/rest/v1/job_seeker_profiles?user_id=eq.$userId").openConnection() as HttpURLConnection).apply {
+        requestMethod = "PATCH"; connectTimeout = 15000; readTimeout = 15000; doOutput = true
+        setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+        setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Prefer", "return=minimal")
+    }
+    try {
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val status = connection.responseCode
+        if (status !in 200..299) {
+            val detail = (connection.errorStream?.bufferedReader()?.use { it.readText() }).orEmpty()
+            throw IllegalStateException("Profile save failed ($status): " + detail.take(220))
+        }
+    } finally { connection.disconnect() }
+}
+
+@Composable
+private fun JobSeekerProfileEditor(userId: String, token: String) {
+    var fullName by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var city by remember { mutableStateOf("") }
+    var state by remember { mutableStateOf("") }
+    var education by remember { mutableStateOf("") }
+    var skills by remember { mutableStateOf("") }
+    var experience by remember { mutableStateOf("0") }
+    var resumeUrl by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Text("Complete your profile", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Add details so employers can understand your profile. Resume is optional.", color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(14.dp))
+            @Composable fun field(value: String, update: (String) -> Unit, label: String, keyboard: KeyboardType = KeyboardType.Text) {
+                OutlinedTextField(value = value, onValueChange = { update(it); message = "" }, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(13.dp))
+                Spacer(Modifier.height(9.dp))
+            }
+            field(fullName, { fullName = it }, "Full name")
+            field(phone, { phone = it }, "Phone number", KeyboardType.Phone)
+            field(city, { city = it }, "City")
+            field(state, { state = it }, "State")
+            field(education, { education = it }, "Education / Qualification")
+            field(skills, { skills = it }, "Skills (comma separated)")
+            field(experience, { experience = it }, "Experience in years (e.g. 0)", KeyboardType.Decimal)
+            field(resumeUrl, { resumeUrl = it }, "Resume link (optional)")
+            Button(onClick = {
+                if (fullName.isBlank()) { message = "Please enter your full name." }
+                else if (phone.isNotBlank() && phone.filter { it.isDigit() }.length < 10) { message = "Please enter a valid phone number." }
+                else {
+                    saving = true; message = ""
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { saveJobSeekerProfile(userId, token, fullName, phone, city, state, education, skills, experience, resumeUrl) }
+                            message = "Profile saved successfully."
+                        } catch (e: Exception) { message = e.message ?: "Unable to save profile." }
+                        finally { saving = false }
+                    }
+                }
+            }, enabled = !saving, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+                if (saving) CircularProgressIndicator(Modifier.size(19.dp), color = Color.White, strokeWidth = 2.dp) else Text("Save Profile")
+            }
+            if (message.isNotBlank()) Text(message, color = if (message.startsWith("Profile saved")) Purple else MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+        }
     }
 }
