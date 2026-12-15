@@ -877,7 +877,7 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
         try {
             val result = withContext(Dispatchers.IO) {
                 val openJobs = loadOpenCandidateJobs(token)
-                val mine = supabaseRestGet("/rest/v1/job_applications?select=id,job_id,status,created_at,jobs(title,location)&job_seeker_user_id=eq.$userId&order=created_at.desc", token)
+                val mine = supabaseRestGet("/rest/v1/job_applications?select=id,job_id,status,created_at,updated_at,jobs(title,location)&job_seeker_user_id=eq.$userId&order=created_at.desc", token)
                 val saved = supabaseRestGet("/rest/v1/saved_jobs?select=job_id&job_seeker_user_id=eq.$userId", token)
                 Triple(openJobs, mine, saved)
             }
@@ -968,6 +968,8 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
                         Text(job.optString("title", "Job"), color = Ink, fontWeight = FontWeight.Bold)
                         Text(job.optString("location"), color = Muted, fontSize = 12.sp)
                         AssistChip(onClick = {}, label = { Text(app.optString("status", "applied").replaceFirstChar { it.uppercase() }) })
+                        val updated = app.optString("updated_at").ifBlank { app.optString("created_at") }
+                        if (updated.length >= 10) Text("Last update: " + updated.take(10), color = Muted, fontSize = 10.sp)
                     }
                 }
             }
