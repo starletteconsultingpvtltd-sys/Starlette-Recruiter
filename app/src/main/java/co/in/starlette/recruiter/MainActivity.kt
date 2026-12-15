@@ -309,10 +309,6 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
             Spacer(Modifier.height(22.dp))
             EmployerProfileEditor(userId = userId, token = accessToken)
         }
-        if (employerApproved) {
-            Spacer(Modifier.height(22.dp))
-            EmployerProfileEditor(userId = userId, token = accessToken, readOnly = false)
-        }
         Spacer(Modifier.height(20.dp))
         Text("Secure account verification", color = Purple, fontWeight = FontWeight.SemiBold)
         Text("The app reads the signed-in user's database role and approval status. Public sign-up cannot create a Super Admin account. Final production security and admin approval actions still need to be completed.", color = Muted, fontSize = 12.sp)
