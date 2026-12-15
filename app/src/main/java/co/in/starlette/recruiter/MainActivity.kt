@@ -317,6 +317,10 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
             Spacer(Modifier.height(22.dp))
             EmployerProfileEditor(userId = userId, token = accessToken)
         }
+        if (accountState?.role == "employer" && employerApproved && loadError.isBlank() && !loading) {
+            Spacer(Modifier.height(22.dp))
+            EmployerJobsDashboard(userId = userId, token = accessToken)
+        }
         Spacer(Modifier.height(20.dp))
         Text("Secure account verification", color = Purple, fontWeight = FontWeight.SemiBold)
         Text("The app reads the signed-in user's database role and approval status. Public sign-up cannot create a Super Admin account. Final production security and admin approval actions still need to be completed.", color = Muted, fontSize = 12.sp)
@@ -589,5 +593,240 @@ private fun AdminApprovalDashboard(adminUserId: String, token: String) {
             }
         }
         if (message.isNotBlank()) Text(message, color = if (message.contains("failed", true) || message.contains("could not", true)) MaterialTheme.colorScheme.error else Purple, fontSize = 12.sp)
+    }
+}
+
+
+private data class EmployerJob(
+    val id: String,
+    val title: String,
+    val description: String,
+    val location: String,
+    val employmentType: String,
+    val salaryMin: String,
+    val salaryMax: String,
+    val openings: String,
+    val experience: String,
+    val qualification: String,
+    val skills: String,
+    val status: String
+)
+
+private fun loadEmployerJobs(userId: String, token: String): List<EmployerJob> {
+    val rows = supabaseRestGet(
+        "/rest/v1/jobs?select=id,title,description,location,employment_type,salary_min,salary_max,openings,experience_required,qualification,skills,status&employer_user_id=eq.$userId&order=created_at.desc",
+        token
+    )
+    return (0 until rows.length()).map { i ->
+        val r = rows.getJSONObject(i)
+        EmployerJob(
+            r.optString("id"), r.optString("title"), r.optString("description"),
+            r.optString("location"), r.optString("employment_type"),
+            r.opt("salary_min").takeUnless { it == null || it == JSONObject.NULL }?.toString().orEmpty(),
+            r.opt("salary_max").takeUnless { it == null || it == JSONObject.NULL }?.toString().orEmpty(),
+            r.opt("openings", 1).toString(), r.optString("experience_required"),
+            r.optString("qualification"),
+            r.optJSONArray("skills")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }.orEmpty(),
+            r.optString("status", "open")
+        )
+    }
+}
+
+private fun saveEmployerJob(
+    userId: String, token: String, jobId: String, title: String, description: String,
+    location: String, employmentType: String, salaryMin: String, salaryMax: String,
+    openings: String, experience: String, qualification: String, skills: String
+) {
+    val body = JSONObject()
+        .put("employer_user_id", userId)
+        .put("title", title.trim())
+        .put("description", description.trim())
+        .put("location", location.trim())
+        .put("employment_type", employmentType)
+        .put("salary_min", salaryMin.toDoubleOrNull()?.let { org.json.JSONObject.numberToString(it) } ?: JSONObject.NULL)
+        .put("salary_max", salaryMax.toDoubleOrNull()?.let { org.json.JSONObject.numberToString(it) } ?: JSONObject.NULL)
+        .put("openings", openings.toIntOrNull() ?: 1)
+        .put("experience_required", experience.trim())
+        .put("qualification", qualification.trim())
+        .put("skills", org.json.JSONArray(skills.split(",").map { it.trim() }.filter { it.isNotBlank() }))
+    if (jobId.isBlank()) {
+        supabaseRestWrite("/rest/v1/jobs", token, body, "POST")
+    } else {
+        body.remove("employer_user_id")
+        supabaseRestWrite("/rest/v1/jobs?id=eq.$jobId&employer_user_id=eq.$userId", token, body, "PATCH")
+    }
+}
+
+private fun updateEmployerJobStatus(jobId: String, userId: String, token: String, status: String) {
+    supabaseRestWrite(
+        "/rest/v1/jobs?id=eq.$jobId&employer_user_id=eq.$userId",
+        token, JSONObject().put("status", status), "PATCH"
+    )
+}
+
+private fun supabaseRestWrite(path: String, token: String, body: JSONObject, method: String) {
+    val c = (URL("$SUPABASE_URL$path").openConnection() as HttpURLConnection).apply {
+        requestMethod = method
+        connectTimeout = 15000
+        readTimeout = 15000
+        doOutput = true
+        setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+        setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Prefer", "return=minimal")
+    }
+    try {
+        c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val status = c.responseCode
+        if (status !in 200..299) {
+            val detail = (c.errorStream?.bufferedReader()?.use { it.readText() }).orEmpty()
+            throw IllegalStateException("Job save failed ($status): " + detail.take(240))
+        }
+    } finally { c.disconnect() }
+}
+
+@Composable
+private fun EmployerJobsDashboard(userId: String, token: String) {
+    var jobs by remember { mutableStateOf<List<EmployerJob>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var location by remember { mutableStateOf("") }
+    var employmentType by remember { mutableStateOf("Full-time") }
+    var salaryMin by remember { mutableStateOf("") }
+    var salaryMax by remember { mutableStateOf("") }
+    var openings by remember { mutableStateOf("1") }
+    var experience by remember { mutableStateOf("") }
+    var qualification by remember { mutableStateOf("") }
+    var skills by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    suspend fun refreshJobs() {
+        loading = true
+        try {
+            jobs = withContext(Dispatchers.IO) { loadEmployerJobs(userId, token) }
+            message = ""
+        } catch (e: Exception) {
+            message = e.message ?: "Could not load jobs."
+        } finally { loading = false }
+    }
+
+    fun clearForm() {
+        editingId = ""; title = ""; description = ""; location = ""; employmentType = "Full-time"
+        salaryMin = ""; salaryMax = ""; openings = "1"; experience = ""; qualification = ""; skills = ""
+    }
+
+    LaunchedEffect(userId, token) { refreshJobs() }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text("Employer Dashboard", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("${jobs.size} total job posts", color = Muted, fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { scope.launch { refreshJobs() } }, enabled = !loading) { Text("Refresh") }
+            }
+            Text(if (editingId.isBlank()) "Post a new vacancy" else "Edit vacancy", color = Purple, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            @Composable fun field(value: String, update: (String) -> Unit, label: String, lines: Int = 1, keyboard: KeyboardType = KeyboardType.Text) {
+                OutlinedTextField(
+                    value = value, onValueChange = { update(it); message = "" },
+                    label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = lines == 1, minLines = lines,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                    shape = RoundedCornerShape(13.dp)
+                )
+            }
+            field(title, { title = it }, "Job title *")
+            field(description, { description = it }, "Job description *", 4)
+            field(location, { location = it }, "Job location *")
+            Text("Employment type", color = Muted, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Full-time", "Part-time", "Contract", "Internship").forEach { type ->
+                    FilterChip(selected = employmentType == type, onClick = { employmentType = type }, label = { Text(type, fontSize = 11.sp) })
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { field(salaryMin, { salaryMin = it }, "Min salary / month", keyboard = KeyboardType.Number) }
+                Box(Modifier.weight(1f)) { field(salaryMax, { salaryMax = it }, "Max salary / month", keyboard = KeyboardType.Number) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { field(openings, { openings = it }, "Openings", keyboard = KeyboardType.Number) }
+                Box(Modifier.weight(1f)) { field(experience, { experience = it }, "Experience required") }
+            }
+            field(qualification, { qualification = it }, "Qualification")
+            field(skills, { skills = it }, "Skills (comma separated)")
+            Button(
+                onClick = {
+                    if (title.isBlank() || description.isBlank() || location.isBlank()) {
+                        message = "Job title, description and location are required."
+                    } else if ((salaryMin.isNotBlank() && salaryMin.toDoubleOrNull() == null) ||
+                        (salaryMax.isNotBlank() && salaryMax.toDoubleOrNull() == null) ||
+                        (openings.toIntOrNull() == null || openings.toInt() < 1)) {
+                        message = "Please enter valid salary and opening values."
+                    } else {
+                        saving = true; message = ""
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    saveEmployerJob(userId, token, editingId, title, description, location, employmentType,
+                                        salaryMin, salaryMax, openings, experience, qualification, skills)
+                                }
+                                message = if (editingId.isBlank()) "Job posted successfully." else "Job updated successfully."
+                                clearForm()
+                                refreshJobs()
+                            } catch (e: Exception) { message = e.message ?: "Unable to save job." }
+                            finally { saving = false }
+                        }
+                    }
+                },
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                if (saving) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                else Text(if (editingId.isBlank()) "Publish Job" else "Save Changes")
+            }
+            if (editingId.isNotBlank()) TextButton(onClick = { clearForm(); message = "" }) { Text("Cancel editing") }
+            if (message.isNotBlank()) Text(message, color = if (message.contains("failed", true) || message.contains("could not", true) || message.contains("error", true)) MaterialTheme.colorScheme.error else Purple, fontSize = 12.sp)
+            Divider(color = Color(0xFFEAE5F2))
+            Text("Your job posts", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            if (!loading && jobs.isEmpty()) Text("No jobs posted yet. Create your first vacancy above.", color = Muted, fontSize = 13.sp)
+            jobs.forEach { job ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFAF8FE)), shape = RoundedCornerShape(15.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(job.title, color = Ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            AssistChip(onClick = {}, label = { Text(job.status.uppercase()) })
+                        }
+                        Text("${job.location} • ${job.employmentType} • ${job.openings} opening(s)", color = Muted, fontSize = 12.sp)
+                        if (job.salaryMin.isNotBlank() || job.salaryMax.isNotBlank()) Text("Monthly salary: ${job.salaryMin.ifBlank { "Not specified" }} - ${job.salaryMax.ifBlank { "Not specified" }}", color = Muted, fontSize = 12.sp)
+                        Text(job.description, color = Ink, fontSize = 13.sp, maxLines = 3)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                editingId = job.id; title = job.title; description = job.description
+                                location = job.location; employmentType = job.employmentType.ifBlank { "Full-time" }
+                                salaryMin = job.salaryMin; salaryMax = job.salaryMax; openings = job.openings
+                                experience = job.experience; qualification = job.qualification; skills = job.skills
+                                message = ""
+                            }) { Text("Edit") }
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) { updateEmployerJobStatus(job.id, userId, token, if (job.status == "open") "closed" else "open") }
+                                        message = if (job.status == "open") "Vacancy closed." else "Vacancy reopened."
+                                        refreshJobs()
+                                    } catch (e: Exception) { message = e.message ?: "Could not update vacancy." }
+                                }
+                            }) { Text(if (job.status == "open") "Close vacancy" else "Reopen") }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
