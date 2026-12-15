@@ -114,7 +114,8 @@ private fun WelcomeScreen(onRole: (String) -> Unit) {
         RoleCard("HR / Employer", "Post vacancies and find great talent", Icons.Rounded.BusinessCenter) { onRole("HR / Employer") }
         Spacer(Modifier.height(18.dp))
         Text("Simple email and password login", color = Purple, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Text("Super Admin access is restricted and will not be available through public registration.", color = Muted, fontSize = 11.sp)
+        TextButton(onClick = { onRole("Super Admin") }) { Text("Super Admin Login", color = Purple, fontWeight = FontWeight.SemiBold) }
+        Text("Admin account is created securely by the platform owner.", color = Muted, fontSize = 11.sp)
         Spacer(Modifier.height(12.dp))
         Text("By continuing, you agree to our Terms & Privacy Policy", color = Muted, fontSize = 10.sp)
     }
@@ -147,9 +148,11 @@ private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var isSignUp by remember { mutableStateOf(false) }
+    val adminLogin = role == "Super Admin"
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(adminLogin) { if (adminLogin) isSignUp = false }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.Center) {
         TextButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, null); Text(" Back") }
         Spacer(Modifier.height(20.dp)); BrandLockup(); Spacer(Modifier.height(35.dp))
@@ -179,9 +182,9 @@ private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: 
         }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(15.dp)) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) else Text(if (isSignUp) "Create Account" else "Login")
         }
-        TextButton(onClick = { isSignUp = !isSignUp; message = "" }, modifier = Modifier.fillMaxWidth()) {
+        if (!adminLogin) TextButton(onClick = { isSignUp = !isSignUp; message = "" }, modifier = Modifier.fillMaxWidth()) {
             Text(if (isSignUp) "Already have an account? Login" else "New here? Create an account")
-        }
+        } else Text("Super Admin sign-up is disabled. Use the owner-created admin account.", color = Muted, fontSize = 12.sp)
         if (message.isNotBlank()) Text(message, color = if (message.startsWith("Account created")) Purple else MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(12.dp))
         Text("Use your email address and password. New accounts may need email verification before login.", color = Muted, fontSize = 12.sp)
@@ -268,7 +271,7 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
         catch (e: Exception) { loadError = e.message ?: "Unable to verify account."; accountState = null }
         finally { loading = false }
     }
-    val selectedRole = if (role == "HR / Employer") "employer" else "job_seeker"
+    val selectedRole = when (role) { "HR / Employer" -> "employer"; "Super Admin" -> "super_admin"; else -> "job_seeker" }
     val roleMismatch = accountState != null && accountState!!.role != selectedRole
     val employerApproved = accountState?.role == "employer" && accountState?.employerStatus == "approved" && accountState?.accountStatus == "active"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp)) {
@@ -295,12 +298,17 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
                     accountState?.role == "employer" && accountState?.employerStatus == "pending" -> { Text("Employer approval pending", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your company account is waiting for Super Admin verification. Job posting remains locked until approval.", color = Muted, fontSize = 13.sp) }
                     accountState?.role == "employer" && accountState?.employerStatus == "rejected" -> { Text("Employer application rejected", fontWeight = FontWeight.Bold, color = Ink); Text(accountState?.rejectionReason?.ifBlank { "Please contact Starlette support for details." } ?: "Please contact Starlette support.", color = Muted, fontSize = 13.sp) }
                     accountState?.role == "employer" && employerApproved -> { Text("Employer account approved", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your employer account is approved. Employer tools will be enabled in the next phase.", color = Muted, fontSize = 13.sp) }
+                    accountState?.role == "super_admin" && accountState?.accountStatus == "active" -> { Text("Super Admin access verified", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Platform owner dashboard access.", color = Muted, fontSize = 13.sp) }
                     accountState?.role == "job_seeker" && accountState?.accountStatus == "active" -> { Text("Job Seeker account active", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your account is active. Profile setup and job discovery are the next features.", color = Muted, fontSize = 13.sp) }
                     else -> { Text("Account access restricted", fontWeight = FontWeight.Bold, color = Ink); Text("Your account is not active. Please contact Starlette support.", color = Muted, fontSize = 13.sp) }
                 }
             }
         }
         Spacer(Modifier.height(20.dp))
+        if (accountState?.role == "super_admin" && accountState?.accountStatus == "active" && loadError.isBlank() && !loading) {
+            Spacer(Modifier.height(22.dp))
+            AdminApprovalDashboard(adminUserId = userId, token = accessToken)
+        }
         if (accountState?.role == "job_seeker" && accountState?.accountStatus == "active" && loadError.isBlank() && !loading) {
             Spacer(Modifier.height(22.dp))
             JobSeekerProfileEditor(userId = userId, token = accessToken)
@@ -469,5 +477,118 @@ private fun EmployerProfileEditor(userId: String, token: String, readOnly: Boole
             }
             if (message.isNotBlank()) Text(message, color = if (message.startsWith("Company details submitted")) Purple else MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
         }
+    }
+}
+
+
+private data class PendingEmployer(
+    val userId: String,
+    val company: String,
+    val contact: String,
+    val phone: String,
+    val address: String,
+    val gst: String,
+    val website: String,
+    val documents: String
+)
+
+private fun loadPendingEmployers(token: String): List<PendingEmployer> {
+    val rows = supabaseRestGet("/rest/v1/employer_profiles?select=user_id,company_name,contact_name,phone,address,gst_number,website,document_urls&approval_status=eq.pending&order=created_at.asc", token)
+    return (0 until rows.length()).map { i ->
+        val r = rows.getJSONObject(i)
+        val docs = r.optJSONArray("document_urls")?.let { a -> (0 until a.length()).joinToString("\\n") { a.optString(it) } }.orEmpty()
+        PendingEmployer(r.optString("user_id"), r.optString("company_name"), r.optString("contact_name"), r.optString("phone"), r.optString("address"), r.optString("gst_number"), r.optString("website"), docs)
+    }
+}
+
+private fun adminReviewEmployer(adminId: String, targetId: String, token: String, decision: String, reason: String = "") {
+    val employerBody = JSONObject()
+        .put("approval_status", decision)
+        .put("rejection_reason", if (decision == "rejected") reason else JSONObject.NULL)
+        .put("reviewed_at", java.time.Instant.now().toString())
+        .put("reviewed_by", adminId)
+    supabaseRestPatch("/rest/v1/employer_profiles?user_id=eq.$targetId", token, employerBody)
+    val accountBody = JSONObject().put("account_status", if (decision == "approved") "active" else "rejected")
+    supabaseRestPatch("/rest/v1/profiles?id=eq.$targetId", token, accountBody)
+}
+
+private fun supabaseRestPatch(path: String, token: String, body: JSONObject) {
+    val c = (URL("$SUPABASE_URL$path").openConnection() as HttpURLConnection).apply {
+        requestMethod = "PATCH"; connectTimeout = 15000; readTimeout = 15000; doOutput = true
+        setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+        setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Prefer", "return=minimal")
+    }
+    try {
+        c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val status = c.responseCode
+        if (status !in 200..299) {
+            val detail = (c.errorStream?.bufferedReader()?.use { it.readText() }).orEmpty()
+            throw IllegalStateException("Admin action failed ($status): " + detail.take(220))
+        }
+    } finally { c.disconnect() }
+}
+
+@Composable
+private fun AdminApprovalDashboard(adminUserId: String, token: String) {
+    var employers by remember { mutableStateOf<List<PendingEmployer>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var busyId by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var rejectionReason by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    suspend fun refresh() {
+        loading = true
+        try { employers = withContext(Dispatchers.IO) { loadPendingEmployers(token) }; message = "" }
+        catch (e: Exception) { message = e.message ?: "Could not load pending employers." }
+        finally { loading = false }
+    }
+    LaunchedEffect(token) { refresh() }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("Employer Approvals", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("${employers.size} pending requests", fontSize = 12.sp, color = Muted)
+            }
+            OutlinedButton(onClick = { scope.launch { refresh() } }, enabled = !loading) { Text("Refresh") }
+        }
+        if (loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        if (!loading && employers.isEmpty()) Text("No pending employer requests.", color = Muted)
+        employers.forEach { employer ->
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(employer.company.ifBlank { "Company name not provided" }, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Text("Contact: ${employer.contact}  •  ${employer.phone}", color = Muted, fontSize = 12.sp)
+                    Text("Address: ${employer.address}", color = Ink, fontSize = 13.sp)
+                    Text("GST: ${employer.gst.ifBlank { "Not provided" }}", color = Muted, fontSize = 12.sp)
+                    if (employer.website.isNotBlank()) Text("Website: ${employer.website}", color = Muted, fontSize = 12.sp)
+                    if (employer.documents.isNotBlank()) Text("Document links:\\n${employer.documents}", color = Purple, fontSize = 12.sp)
+                    OutlinedTextField(value = rejectionReason, onValueChange = { rejectionReason = it }, label = { Text("Rejection reason (if rejecting)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            busyId = employer.userId
+                            scope.launch {
+                                try { withContext(Dispatchers.IO) { adminReviewEmployer(adminUserId, employer.userId, token, "approved") }; message = "Employer approved."; refresh() }
+                                catch (e: Exception) { message = e.message ?: "Approval failed." }
+                                finally { busyId = "" }
+                            }
+                        }, enabled = busyId.isBlank(), modifier = Modifier.weight(1f)) { Text(if (busyId == employer.userId) "Please wait" else "Approve") }
+                        OutlinedButton(onClick = {
+                            if (rejectionReason.isBlank()) message = "Enter a rejection reason first."
+                            else {
+                                busyId = employer.userId
+                                scope.launch {
+                                    try { withContext(Dispatchers.IO) { adminReviewEmployer(adminUserId, employer.userId, token, "rejected", rejectionReason) }; rejectionReason = ""; message = "Employer rejected."; refresh() }
+                                    catch (e: Exception) { message = e.message ?: "Rejection failed." }
+                                    finally { busyId = "" }
+                                }
+                            }
+                        }, enabled = busyId.isBlank(), modifier = Modifier.weight(1f)) { Text("Reject") }
+                    }
+                }
+            }
+        }
+        if (message.isNotBlank()) Text(message, color = if (message.contains("failed", true) || message.contains("could not", true)) MaterialTheme.colorScheme.error else Purple, fontSize = 12.sp)
     }
 }
