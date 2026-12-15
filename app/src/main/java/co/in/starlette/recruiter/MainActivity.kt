@@ -418,6 +418,17 @@ private fun JobSeekerProfileEditor(userId: String, token: String) {
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(userId, token) {
+        try {
+            val rows = withContext(Dispatchers.IO) { supabaseRestGet("/rest/v1/job_seeker_profiles?select=full_name,phone,city,state,education,skills,experience_years,resume_url&user_id=eq.$userId", token) }
+            if (rows.length() > 0) {
+                val r = rows.getJSONObject(0)
+                fullName = r.optString("full_name"); phone = r.optString("phone"); city = r.optString("city"); state = r.optString("state")
+                education = r.optString("education"); skills = r.optJSONArray("skills")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }.orEmpty()
+                experience = r.opt("experience_years")?.toString() ?: "0"; resumeUrl = r.optString("resume_url")
+            }
+        } catch (_: Exception) { }
+    }
     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text("Complete your profile", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -497,6 +508,17 @@ private fun EmployerProfileEditor(userId: String, token: String, readOnly: Boole
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(userId, token) {
+        try {
+            val rows = withContext(Dispatchers.IO) { supabaseRestGet("/rest/v1/employer_profiles?select=company_name,contact_name,phone,address,gst_number,website,document_urls&user_id=eq.$userId", token) }
+            if (rows.length() > 0) {
+                val r = rows.getJSONObject(0)
+                company = r.optString("company_name"); contact = r.optString("contact_name"); phone = r.optString("phone"); address = r.optString("address")
+                gst = r.optString("gst_number"); website = r.optString("website")
+                documents = r.optJSONArray("document_urls")?.let { a -> (0 until a.length()).joinToString("\\n") { a.optString(it) } }.orEmpty()
+            }
+        } catch (_: Exception) { }
+    }
     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Text("Company verification", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
