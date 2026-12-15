@@ -741,6 +741,7 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var editingId by remember { mutableStateOf("") }
+    var screen by remember { mutableStateOf("home") }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
@@ -755,134 +756,84 @@ private fun EmployerJobsDashboard(userId: String, token: String) {
 
     suspend fun refreshJobs() {
         loading = true
-        try {
-            jobs = withContext(Dispatchers.IO) { loadEmployerJobs(userId, token) }
-            message = ""
-        } catch (e: Exception) {
-            message = e.message ?: "Could not load jobs."
-        } finally { loading = false }
+        try { jobs = withContext(Dispatchers.IO) { loadEmployerJobs(userId, token) }; message = "" }
+        catch (e: Exception) { message = e.message ?: "Could not load jobs." }
+        finally { loading = false }
     }
-
     fun clearForm() {
         editingId = ""; title = ""; description = ""; location = ""; employmentType = "Full-time"
         salaryMin = ""; salaryMax = ""; openings = "1"; experience = ""; qualification = ""; skills = ""
     }
-
     LaunchedEffect(userId, token) { refreshJobs() }
 
-    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("Employer Dashboard", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    Text("${jobs.size} total job posts", color = Muted, fontSize = 12.sp)
-                }
-                OutlinedButton(onClick = { scope.launch { refreshJobs() } }, enabled = !loading) { Text("Refresh") }
-            }
-            Text(if (editingId.isBlank()) "Post a new vacancy" else "Edit vacancy", color = Purple, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            @Composable fun field(value: String, update: (String) -> Unit, label: String, lines: Int = 1, keyboard: KeyboardType = KeyboardType.Text) {
-                OutlinedTextField(
-                    value = value, onValueChange = { update(it); message = "" },
-                    label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = lines == 1, minLines = lines,
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-                    shape = RoundedCornerShape(13.dp)
-                )
-            }
-            field(title, { title = it }, "Job title *")
-            field(description, { description = it }, "Job description *", 4)
-            field(location, { location = it }, "Job location *")
-            Text("Employment type", color = Muted, fontSize = 12.sp)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Full-time", "Part-time").forEach { type ->
-                        FilterChip(selected = employmentType == type, onClick = { employmentType = type }, label = { Text(type, fontSize = 11.sp) })
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Contract", "Internship").forEach { type ->
-                        FilterChip(selected = employmentType == type, onClick = { employmentType = type }, label = { Text(type, fontSize = 11.sp) })
-                    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column { Text("STARLETTE", color = Purple, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp); Text("Employer workspace", color = Ink, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold) }
+            IconButton(onClick = { scope.launch { refreshJobs() } }, enabled = !loading) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Purple) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            listOf("home" to "Home", "post" to "Post a Job", "list" to "Posted Jobs").forEach { item ->
+                val selected = screen == item.first
+                Surface(Modifier.weight(1f).clickable { screen = item.first; message = ""; if (item.first == "post" && editingId.isBlank()) clearForm() }, shape = RoundedCornerShape(13.dp), color = if (selected) DeepPurple else Color.White) {
+                    Text(item.second, Modifier.padding(horizontal = 3.dp, vertical = 13.dp), color = if (selected) Color.White else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) { field(salaryMin, { salaryMin = it }, "Min salary / month", keyboard = KeyboardType.Number) }
-                Box(Modifier.weight(1f)) { field(salaryMax, { salaryMax = it }, "Max salary / month", keyboard = KeyboardType.Number) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) { field(openings, { openings = it }, "Openings", keyboard = KeyboardType.Number) }
-                Box(Modifier.weight(1f)) { field(experience, { experience = it }, "Experience required") }
-            }
-            field(qualification, { qualification = it }, "Qualification")
-            field(skills, { skills = it }, "Skills (comma separated)")
-            Button(
-                onClick = {
-                    if (title.isBlank() || description.isBlank() || location.isBlank()) {
-                        message = "Job title, description and location are required."
-                    } else if ((salaryMin.isNotBlank() && salaryMin.toDoubleOrNull() == null) ||
-                        (salaryMax.isNotBlank() && salaryMax.toDoubleOrNull() == null) ||
-                        (openings.toIntOrNull() == null || openings.toInt() < 1)) {
-                        message = "Please enter valid salary and opening values."
-                    } else {
-                        saving = true; message = ""
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    saveEmployerJob(userId, token, editingId, title, description, location, employmentType,
-                                        salaryMin, salaryMax, openings, experience, qualification, skills)
-                                }
-                                message = if (editingId.isBlank()) "Job posted successfully." else "Job updated successfully."
-                                clearForm()
-                                refreshJobs()
-                            } catch (e: Exception) { message = e.message ?: "Unable to save job." }
-                            finally { saving = false }
+        }
+        if (screen == "home") {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = DeepPurple)) {
+                Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF8050DE), Color(0xFF3E197E)))).padding(20.dp)) {
+                    Text("YOUR HIRING OVERVIEW", color = Color(0xFFE8DAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                    Spacer(Modifier.height(8.dp)); Text("Build your team. Find the right talent.", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf("Total jobs" to jobs.size.toString(), "Active" to jobs.count { it.status == "open" }.toString(), "Closed" to jobs.count { it.status != "open" }.toString()).forEach { stat ->
+                            Column(Modifier.weight(1f).background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(13.dp)).padding(10.dp)) { Text(stat.second, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold); Text(stat.first, color = Color(0xFFE8DAFF), fontSize = 10.sp) }
                         }
                     }
-                },
-                enabled = !saving,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                if (saving) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text(if (editingId.isBlank()) "Publish Job" else "Save Changes")
+                }
             }
-            if (editingId.isNotBlank()) TextButton(onClick = { clearForm(); message = "" }) { Text("Cancel editing") }
-            if (message.isNotBlank()) Text(message, color = if (message.contains("failed", true) || message.contains("could not", true) || message.contains("error", true)) MaterialTheme.colorScheme.error else Purple, fontSize = 12.sp)
-            Divider(color = Color(0xFFEAE5F2))
-            Text("Your job posts", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Button(onClick = { clearForm(); screen = "post"; message = "" }, Modifier.fillMaxWidth().height(51.dp), shape = RoundedCornerShape(15.dp)) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(7.dp)); Text("Post a New Job") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Recent postings", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold); TextButton(onClick = { screen = "list" }) { Text("View all") } }
             if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            if (!loading && jobs.isEmpty()) Text("No jobs posted yet. Create your first vacancy above.", color = Muted, fontSize = 13.sp)
-            jobs.forEach { job ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFAF8FE)), shape = RoundedCornerShape(15.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(job.title, color = Ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            AssistChip(onClick = {}, label = { Text(job.status.uppercase()) })
-                        }
-                        Text("${job.location} • ${job.employmentType} • ${job.openings} opening(s)", color = Muted, fontSize = 12.sp)
-                        if (job.salaryMin.isNotBlank() || job.salaryMax.isNotBlank()) Text("Monthly salary: ${job.salaryMin.ifBlank { "Not specified" }} - ${job.salaryMax.ifBlank { "Not specified" }}", color = Muted, fontSize = 12.sp)
-                        Text(job.description, color = Ink, fontSize = 13.sp, maxLines = 3)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
-                                editingId = job.id; title = job.title; description = job.description
-                                location = job.location; employmentType = job.employmentType.ifBlank { "Full-time" }
-                                salaryMin = job.salaryMin; salaryMax = job.salaryMax; openings = job.openings
-                                experience = job.experience; qualification = job.qualification; skills = job.skills
-                                message = ""
-                            }) { Text("Edit") }
-                            TextButton(onClick = {
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { updateEmployerJobStatus(job.id, userId, token, if (job.status == "open") "closed" else "open") }
-                                        message = if (job.status == "open") "Vacancy closed." else "Vacancy reopened."
-                                        refreshJobs()
-                                    } catch (e: Exception) { message = e.message ?: "Could not update vacancy." }
-                                }
-                            }) { Text(if (job.status == "open") "Close vacancy" else "Reopen") }
-                        }
-                    }
+            else if (jobs.isEmpty()) Text("No jobs posted yet. Create your first vacancy.", color = Muted, fontSize = 13.sp)
+            else jobs.take(3).forEach { job -> Card(Modifier.fillMaxWidth().clickable { screen = "list" }, colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) { Column(Modifier.padding(14.dp)) { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(job.title, color = Ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); Text(if (job.status == "open") "ACTIVE" else "CLOSED", color = if (job.status == "open") Color(0xFF16834A) else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold) }; Text(job.location + " • " + job.employmentType, color = Muted, fontSize = 12.sp) } } }
+        }
+        if (screen == "post") {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(if (editingId.isBlank()) "Create a vacancy" else "Edit vacancy", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("Share the role details with candidates.", color = Muted, fontSize = 12.sp)
+                    @Composable fun field(value: String, update: (String) -> Unit, label: String, lines: Int = 1, keyboard: KeyboardType = KeyboardType.Text) { OutlinedTextField(value = value, onValueChange = { update(it); message = "" }, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = lines == 1, minLines = lines, keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(13.dp)) }
+                    field(title, { title = it }, "Job title *"); field(description, { description = it }, "Job description *", 4); field(location, { location = it }, "Job location *")
+                    Text("Employment type", color = Muted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { listOf("Full-time", "Part-time", "Contract", "Internship").forEach { type -> FilterChip(selected = employmentType == type, onClick = { employmentType = type }, label = { Text(type, fontSize = 9.sp) }) } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) { Box(Modifier.weight(1f)) { field(salaryMin, { salaryMin = it }, "Min salary", keyboard = KeyboardType.Number) }; Box(Modifier.weight(1f)) { field(salaryMax, { salaryMax = it }, "Max salary", keyboard = KeyboardType.Number) } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) { Box(Modifier.weight(1f)) { field(openings, { openings = it }, "Openings", keyboard = KeyboardType.Number) }; Box(Modifier.weight(1f)) { field(experience, { experience = it }, "Experience") } }
+                    field(qualification, { qualification = it }, "Qualification"); field(skills, { skills = it }, "Skills (comma separated)")
+                    Button(onClick = {
+                        if (title.isBlank() || description.isBlank() || location.isBlank()) message = "Job title, description and location are required."
+                        else if ((salaryMin.isNotBlank() && salaryMin.toDoubleOrNull() == null) || (salaryMax.isNotBlank() && salaryMax.toDoubleOrNull() == null) || openings.toIntOrNull() == null || openings.toInt() < 1) message = "Please enter valid salary and opening values."
+                        else { saving = true; message = ""; scope.launch { try { withContext(Dispatchers.IO) { saveEmployerJob(userId, token, editingId, title, description, location, employmentType, salaryMin, salaryMax, openings, experience, qualification, skills) }; message = if (editingId.isBlank()) "Job posted successfully." else "Job updated successfully."; clearForm(); refreshJobs(); screen = "list" } catch (e: Exception) { message = e.message ?: "Unable to save job." } finally { saving = false } } }
+                    }, enabled = !saving, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { if (saving) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) else Text(if (editingId.isBlank()) "Publish Job" else "Save Changes") }
+                    if (editingId.isNotBlank()) OutlinedButton(onClick = { clearForm(); screen = "list"; message = "" }, modifier = Modifier.fillMaxWidth()) { Text("Cancel editing") }
+                    if (message.isNotBlank()) Text(message, color = if (message.contains("failed", true) || message.contains("error", true)) MaterialTheme.colorScheme.error else Purple, fontSize = 12.sp)
                 }
             }
+        }
+        if (screen == "list") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Column { Text("Posted Jobs", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.Bold); Text(jobs.size.toString() + " vacancies in your account", color = Muted, fontSize = 12.sp) }; OutlinedButton(onClick = { scope.launch { refreshJobs() } }, enabled = !loading) { Text("Refresh") } }
+            if (message.isNotBlank()) Text(message, color = if (message.contains("failed", true) || message.contains("could not", true)) MaterialTheme.colorScheme.error else Purple, fontSize = 12.sp)
+            if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else if (jobs.isEmpty()) Text("No jobs posted yet. Use Post a Job to add your first vacancy.", color = Muted, fontSize = 13.sp)
+            jobs.forEach { job -> Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) { Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(job.title, color = Ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); AssistChip(onClick = {}, label = { Text(job.status.uppercase()) }) }
+                Text(job.location + " • " + job.employmentType + " • " + job.openings + " opening(s)", color = Muted, fontSize = 12.sp)
+                if (job.salaryMin.isNotBlank() || job.salaryMax.isNotBlank()) Text("Monthly salary: " + job.salaryMin.ifBlank { "Not specified" } + " - " + job.salaryMax.ifBlank { "Not specified" }, color = Muted, fontSize = 12.sp)
+                Text(job.description, color = Ink, fontSize = 13.sp, maxLines = 3)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { editingId = job.id; title = job.title; description = job.description; location = job.location; employmentType = job.employmentType.ifBlank { "Full-time" }; salaryMin = job.salaryMin; salaryMax = job.salaryMax; openings = job.openings; experience = job.experience; qualification = job.qualification; skills = job.skills; message = ""; screen = "post" }) { Text("Edit") }
+                    TextButton(onClick = { scope.launch { try { withContext(Dispatchers.IO) { updateEmployerJobStatus(job.id, userId, token, if (job.status == "open") "closed" else "open") }; message = if (job.status == "open") "Vacancy closed." else "Vacancy reopened."; refreshJobs() } catch (e: Exception) { message = e.message ?: "Could not update vacancy." } } }) { Text(if (job.status == "open") "Close vacancy" else "Reopen") }
+                }
+            } } }
         }
     }
 }
