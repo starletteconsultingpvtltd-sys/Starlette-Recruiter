@@ -352,7 +352,7 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
                     accountState?.accountStatus == "suspended" || accountState?.employerStatus == "suspended" -> { Text("Account suspended", fontWeight = FontWeight.Bold, color = Ink); Text("Your account is currently suspended. Please contact Starlette support.", color = Muted, fontSize = 13.sp) }
                     accountState?.role == "employer" && accountState?.employerStatus == "pending" -> { Text("Employer approval pending", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your company account is waiting for Super Admin verification. Job posting remains locked until approval.", color = Muted, fontSize = 13.sp) }
                     accountState?.role == "employer" && accountState?.employerStatus == "rejected" -> { Text("Employer application rejected", fontWeight = FontWeight.Bold, color = Ink); Text(accountState?.rejectionReason?.ifBlank { "Please contact Starlette support for details." } ?: "Please contact Starlette support.", color = Muted, fontSize = 13.sp) }
-                    accountState?.role == "employer" && employerApproved -> { Text("Employer account approved", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your employer account is approved. Employer tools will be enabled in the next phase.", color = Muted, fontSize = 13.sp) }
+                    accountState?.role == "employer" && employerApproved -> { Text("Employer account approved", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your company is verified. You can now publish vacancies, manage jobs and review applicants.", color = Muted, fontSize = 13.sp) }
                     accountState?.role == "super_admin" && accountState?.accountStatus == "active" -> { Text("Super Admin access verified", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Platform owner dashboard access.", color = Muted, fontSize = 13.sp) }
                     accountState?.role == "job_seeker" && accountState?.accountStatus == "active" -> { Text("Job Seeker account active", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your account is active. Profile setup and job discovery are the next features.", color = Muted, fontSize = 13.sp) }
                     else -> { Text("Account access restricted", fontWeight = FontWeight.Bold, color = Ink); Text("Your account is not active. Please contact Starlette support.", color = Muted, fontSize = 13.sp) }
@@ -378,7 +378,7 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
         }
         Spacer(Modifier.height(20.dp))
         Text("Secure account verification", color = Purple, fontWeight = FontWeight.SemiBold)
-        Text("The app reads the signed-in user's database role and approval status. Public sign-up cannot create a Super Admin account. Final production security and admin approval actions still need to be completed.", color = Muted, fontSize = 12.sp)
+        Text("Access is controlled by your verified account role, account status and employer approval. Contact Starlette support if you need help.", color = Muted, fontSize = 12.sp)
     }
 }
 
