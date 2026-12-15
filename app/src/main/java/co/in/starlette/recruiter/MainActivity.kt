@@ -305,6 +305,14 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
             Spacer(Modifier.height(22.dp))
             JobSeekerProfileEditor(userId = userId, token = accessToken)
         }
+        if (accountState?.role == "employer" && accountState?.employerStatus == "pending" && loadError.isBlank() && !loading) {
+            Spacer(Modifier.height(22.dp))
+            EmployerProfileEditor(userId = userId, token = accessToken)
+        }
+        if (employerApproved) {
+            Spacer(Modifier.height(22.dp))
+            EmployerProfileEditor(userId = userId, token = accessToken, readOnly = false)
+        }
         Spacer(Modifier.height(20.dp))
         Text("Secure account verification", color = Purple, fontWeight = FontWeight.SemiBold)
         Text("The app reads the signed-in user's database role and approval status. Public sign-up cannot create a Super Admin account. Final production security and admin approval actions still need to be completed.", color = Muted, fontSize = 12.sp)
@@ -385,6 +393,85 @@ private fun JobSeekerProfileEditor(userId: String, token: String) {
                 if (saving) CircularProgressIndicator(Modifier.size(19.dp), color = Color.White, strokeWidth = 2.dp) else Text("Save Profile")
             }
             if (message.isNotBlank()) Text(message, color = if (message.startsWith("Profile saved")) Purple else MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+    }
+}
+
+
+private fun saveEmployerProfile(userId: String, token: String, companyName: String, contactName: String, phone: String, address: String, gst: String, website: String, documentLinks: String) {
+    val docs = org.json.JSONArray(documentLinks.split("\\n", ",").map { it.trim() }.filter { it.isNotBlank() })
+    val body = JSONObject()
+        .put("company_name", companyName)
+        .put("contact_name", contactName)
+        .put("phone", phone)
+        .put("address", address)
+        .put("gst_number", gst)
+        .put("website", website)
+        .put("document_urls", docs)
+        .put("approval_status", "pending")
+    val connection = (URL("$SUPABASE_URL/rest/v1/employer_profiles?user_id=eq.$userId").openConnection() as HttpURLConnection).apply {
+        requestMethod = "PATCH"; connectTimeout = 15000; readTimeout = 15000; doOutput = true
+        setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+        setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Prefer", "return=minimal")
+    }
+    try {
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val status = connection.responseCode
+        if (status !in 200..299) {
+            val detail = (connection.errorStream?.bufferedReader()?.use { it.readText() }).orEmpty()
+            throw IllegalStateException("Company profile save failed ($status): " + detail.take(220))
+        }
+    } finally { connection.disconnect() }
+}
+
+@Composable
+private fun EmployerProfileEditor(userId: String, token: String, readOnly: Boolean = false) {
+    var company by remember { mutableStateOf("") }
+    var contact by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var gst by remember { mutableStateOf("") }
+    var website by remember { mutableStateOf("") }
+    var documents by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Text("Company verification", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Submit company details for Starlette Super Admin review. Your account stays pending until approved.", color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(14.dp))
+            @Composable fun field(value: String, update: (String) -> Unit, label: String, keyboard: KeyboardType = KeyboardType.Text) {
+                OutlinedTextField(value = value, onValueChange = { update(it); message = "" }, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !readOnly, keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(13.dp))
+                Spacer(Modifier.height(9.dp))
+            }
+            field(company, { company = it }, "Company / Business name")
+            field(contact, { contact = it }, "Contact person name")
+            field(phone, { phone = it }, "Phone number", KeyboardType.Phone)
+            field(address, { address = it }, "Business address")
+            field(gst, { gst = it }, "GST number (if available)")
+            field(website, { website = it }, "Website (optional)")
+            OutlinedTextField(value = documents, onValueChange = { documents = it; message = "" }, label = { Text("Document links (one URL per line)") }, modifier = Modifier.fillMaxWidth(), minLines = 3, enabled = !readOnly, shape = RoundedCornerShape(13.dp))
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = {
+                if (company.isBlank() || contact.isBlank() || phone.filter { it.isDigit() }.length < 10 || address.isBlank()) {
+                    message = "Company, contact name, valid phone and address are required."
+                } else {
+                    saving = true; message = ""
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { saveEmployerProfile(userId, token, company, contact, phone, address, gst, website, documents) }
+                            message = "Company details submitted. Your account remains pending Super Admin approval."
+                        } catch (e: Exception) { message = e.message ?: "Unable to submit company details." }
+                        finally { saving = false }
+                    }
+                }
+            }, enabled = !saving && !readOnly, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) {
+                if (saving) CircularProgressIndicator(Modifier.size(19.dp), color = Color.White, strokeWidth = 2.dp) else Text("Submit for Verification")
+            }
+            if (message.isNotBlank()) Text(message, color = if (message.startsWith("Company details submitted")) Purple else MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
         }
     }
 }
