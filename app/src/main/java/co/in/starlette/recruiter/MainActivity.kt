@@ -53,6 +53,7 @@ fun StarletteRecruiterApp() {
     var page by remember { mutableStateOf(AuthPage.WELCOME) }
     var email by remember { mutableStateOf("") }
     var accessToken by remember { mutableStateOf<String?>(null) }
+    var userId by remember { mutableStateOf<String?>(null) }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, secondary = DeepPurple, background = Canvas, surface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = Canvas) {
@@ -60,11 +61,13 @@ fun StarletteRecruiterApp() {
                 AuthPage.WELCOME -> WelcomeScreen(
                     onRole = { role = it; page = AuthPage.EMAIL }
                 )
-                AuthPage.EMAIL -> EmailLoginScreen(role = role, onBack = { page = AuthPage.WELCOME }, onAuthenticated = { userEmail, token -> email = userEmail; accessToken = token; page = AuthPage.DASHBOARD })
+                AuthPage.EMAIL -> EmailLoginScreen(role = role, onBack = { page = AuthPage.WELCOME }, onAuthenticated = { userEmail, token, id -> email = userEmail; accessToken = token; userId = id; page = AuthPage.DASHBOARD })
                 AuthPage.DASHBOARD -> StarterDashboard(
                     role = role,
                     hasSession = accessToken != null,
-                    onLogout = { accessToken = null; email = ""; page = AuthPage.WELCOME }
+                    accessToken = accessToken.orEmpty(),
+                    userId = userId.orEmpty(),
+                    onLogout = { accessToken = null; userId = null; email = ""; page = AuthPage.WELCOME }
                 )
             }
         }
@@ -140,7 +143,7 @@ private fun RoleCard(title: String, subtitle: String, icon: androidx.compose.ui.
 }
 
 @Composable
-private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: (String, String) -> Unit) {
+private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: (String, String, String) -> Unit) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var isSignUp by remember { mutableStateOf(false) }
@@ -168,7 +171,7 @@ private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: 
                     try {
                         val result = withContext(Dispatchers.IO) { if (isSignUp) createEmailAccount(email, password, role) else loginWithEmail(email, password) }
                         if (result.first.isBlank()) { message = "Account created. Verify your email, then log in."; isSignUp = false }
-                        else onAuthenticated(email, result.first)
+                        else onAuthenticated(email, result.first, result.second)
                     } catch (e: Exception) { message = e.message ?: "Authentication failed. Please try again." }
                     finally { busy = false }
                 }
@@ -217,8 +220,57 @@ private fun supabaseAuthRequest(path: String, body: JSONObject): JSONObject {
     } finally { connection.disconnect() }
 }
 
+private data class RecruiterAccountState(
+    val role: String,
+    val accountStatus: String,
+    val employerStatus: String = "",
+    val rejectionReason: String = ""
+)
+
+private fun loadRecruiterAccountState(userId: String, token: String): RecruiterAccountState {
+    val profile = supabaseRestGet("/rest/v1/profiles?select=role,account_status&id=eq.$userId", token)
+    if (profile.length() == 0) throw IllegalStateException("Account profile not found. Please contact support.")
+    val row = profile.getJSONObject(0)
+    val accountRole = row.optString("role")
+    val accountStatus = row.optString("account_status")
+    if (accountRole == "employer") {
+        val employer = supabaseRestGet("/rest/v1/employer_profiles?select=approval_status,rejection_reason&user_id=eq.$userId", token)
+        val employerRow = if (employer.length() > 0) employer.getJSONObject(0) else JSONObject()
+        return RecruiterAccountState(accountRole, accountStatus, employerRow.optString("approval_status"), employerRow.optString("rejection_reason"))
+    }
+    return RecruiterAccountState(accountRole, accountStatus)
+}
+
+private fun supabaseRestGet(path: String, token: String): org.json.JSONArray {
+    val connection = (URL("$SUPABASE_URL$path").openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"; connectTimeout = 15000; readTimeout = 15000
+        setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+        setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Accept", "application/json")
+    }
+    try {
+        val status = connection.responseCode
+        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (status !in 200..299) throw IllegalStateException("Could not load account profile ($status).")
+        return org.json.JSONArray(text)
+    } finally { connection.disconnect() }
+}
+
 @Composable
-private fun StarterDashboard(role: String, hasSession: Boolean, onLogout: () -> Unit) {
+private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: String, userId: String, onLogout: () -> Unit) {
+    var accountState by remember { mutableStateOf<RecruiterAccountState?>(null) }
+    var loadError by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(userId, accessToken) {
+        loading = true
+        try { accountState = withContext(Dispatchers.IO) { loadRecruiterAccountState(userId, accessToken) }; loadError = "" }
+        catch (e: Exception) { loadError = e.message ?: "Unable to verify account."; accountState = null }
+        finally { loading = false }
+    }
+    val selectedRole = if (role == "HR / Employer") "employer" else "job_seeker"
+    val roleMismatch = accountState != null && accountState!!.role != selectedRole
+    val employerApproved = accountState?.role == "employer" && accountState?.employerStatus == "approved" && accountState?.accountStatus == "active"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column {
@@ -229,22 +281,27 @@ private fun StarterDashboard(role: String, hasSession: Boolean, onLogout: () -> 
         }
         Spacer(Modifier.height(30.dp))
         Text("Welcome to Starlette", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Text("Email login successful.", color = Muted)
+        Text("Your account status is checked directly from Supabase.", color = Muted)
         Spacer(Modifier.height(22.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(20.dp)) {
                 Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Purple, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.height(12.dp))
-                Text(if (role == "HR / Employer") "Employer approval pending" else "Welcome aboard", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp)
-                Text(
-                    if (role == "HR / Employer") "Your employer account must be reviewed by the Super Admin. Job posting will remain locked until approval."
-                    else "Your email login is active. Profile setup, job discovery and application tracking will be connected in the next development phase.",
-                    color = Muted, fontSize = 13.sp
-                )
+                when {
+                    loading -> { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp); Text("Verifying your account...", color = Muted) }
+                    loadError.isNotBlank() -> { Text("Account verification failed", fontWeight = FontWeight.Bold, color = Ink); Text(loadError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                    roleMismatch -> { Text("Account type mismatch", fontWeight = FontWeight.Bold, color = Ink); Text("Please log in using the account type selected when you registered.", color = Muted, fontSize = 13.sp) }
+                    accountState?.accountStatus == "suspended" || accountState?.employerStatus == "suspended" -> { Text("Account suspended", fontWeight = FontWeight.Bold, color = Ink); Text("Your account is currently suspended. Please contact Starlette support.", color = Muted, fontSize = 13.sp) }
+                    accountState?.role == "employer" && accountState?.employerStatus == "pending" -> { Text("Employer approval pending", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your company account is waiting for Super Admin verification. Job posting remains locked until approval.", color = Muted, fontSize = 13.sp) }
+                    accountState?.role == "employer" && accountState?.employerStatus == "rejected" -> { Text("Employer application rejected", fontWeight = FontWeight.Bold, color = Ink); Text(accountState?.rejectionReason?.ifBlank { "Please contact Starlette support for details." } ?: "Please contact Starlette support.", color = Muted, fontSize = 13.sp) }
+                    accountState?.role == "employer" && employerApproved -> { Text("Employer account approved", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your employer account is approved. Employer tools will be enabled in the next phase.", color = Muted, fontSize = 13.sp) }
+                    accountState?.role == "job_seeker" && accountState?.accountStatus == "active" -> { Text("Job Seeker account active", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp); Text("Your account is active. Profile setup and job discovery are the next features.", color = Muted, fontSize = 13.sp) }
+                    else -> { Text("Account access restricted", fontWeight = FontWeight.Bold, color = Ink); Text("Your account is not active. Please contact Starlette support.", color = Muted, fontSize = 13.sp) }
+                }
             }
         }
         Spacer(Modifier.height(20.dp))
-        Text("Email authentication connected", color = Purple, fontWeight = FontWeight.SemiBold)
-        Text("Supabase email/password authentication is connected. Database-backed roles, employer approval policies and persistent secure sessions are still to be configured before production use.", color = Muted, fontSize = 12.sp)
+        Text("Secure account verification", color = Purple, fontWeight = FontWeight.SemiBold)
+        Text("The app reads the signed-in user's database role and approval status. Public sign-up cannot create a Super Admin account. Final production security and admin approval actions still need to be completed.", color = Muted, fontSize = 12.sp)
     }
 }
