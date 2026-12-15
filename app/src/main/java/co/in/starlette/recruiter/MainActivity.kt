@@ -45,35 +45,26 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AuthPage { WELCOME, PHONE, OTP, DASHBOARD }
+private enum class AuthPage { WELCOME, EMAIL, DASHBOARD }
 
 @Composable
 fun StarletteRecruiterApp() {
     var role by remember { mutableStateOf("Job Seeker") }
     var page by remember { mutableStateOf(AuthPage.WELCOME) }
-    var phone by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var accessToken by remember { mutableStateOf<String?>(null) }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Purple, secondary = DeepPurple, background = Canvas, surface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = Canvas) {
             when (page) {
                 AuthPage.WELCOME -> WelcomeScreen(
-                    onRole = { role = it; page = AuthPage.PHONE }
+                    onRole = { role = it; page = AuthPage.EMAIL }
                 )
-                AuthPage.PHONE -> PhoneLoginScreen(
-                    role = role,
-                    onBack = { page = AuthPage.WELCOME },
-                    onOtpSent = { normalizedPhone -> phone = normalizedPhone; page = AuthPage.OTP }
-                )
-                AuthPage.OTP -> OtpScreen(
-                    phone = phone,
-                    onBack = { page = AuthPage.PHONE },
-                    onVerified = { token -> accessToken = token; page = AuthPage.DASHBOARD }
-                )
+                AuthPage.EMAIL -> EmailLoginScreen(role = role, onBack = { page = AuthPage.WELCOME }, onAuthenticated = { userEmail, token -> email = userEmail; accessToken = token; page = AuthPage.DASHBOARD })
                 AuthPage.DASHBOARD -> StarterDashboard(
                     role = role,
                     hasSession = accessToken != null,
-                    onLogout = { accessToken = null; phone = ""; page = AuthPage.WELCOME }
+                    onLogout = { accessToken = null; email = ""; page = AuthPage.WELCOME }
                 )
             }
         }
@@ -119,7 +110,7 @@ private fun WelcomeScreen(onRole: (String) -> Unit) {
         RoleCard("Job Seeker", "Discover jobs and track applications", Icons.Rounded.PersonSearch) { onRole("Job Seeker") }
         RoleCard("HR / Employer", "Post vacancies and find great talent", Icons.Rounded.BusinessCenter) { onRole("HR / Employer") }
         Spacer(Modifier.height(18.dp))
-        Text("Secure mobile number login with OTP", color = Purple, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text("Simple email and password login", color = Purple, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Text("Super Admin access is restricted and will not be available through public registration.", color = Muted, fontSize = 11.sp)
         Spacer(Modifier.height(12.dp))
         Text("By continuing, you agree to our Terms & Privacy Policy", color = Muted, fontSize = 10.sp)
@@ -149,140 +140,78 @@ private fun RoleCard(title: String, subtitle: String, icon: androidx.compose.ui.
 }
 
 @Composable
-private fun PhoneLoginScreen(role: String, onBack: () -> Unit, onOtpSent: (String) -> Unit) {
-    var mobile by remember { mutableStateOf("") }
+private fun EmailLoginScreen(role: String, onBack: () -> Unit, onAuthenticated: (String, String) -> Unit) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var isSignUp by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.Center) {
         TextButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, null); Text(" Back") }
-        Spacer(Modifier.height(20.dp))
-        BrandLockup()
-        Spacer(Modifier.height(35.dp))
-        Text("Login with mobile", fontSize = 27.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Text("Continue as $role", color = Muted)
-        Spacer(Modifier.height(24.dp))
-        OutlinedTextField(
-            value = mobile, onValueChange = { mobile = it.filter(Char::isDigit).take(10); message = "" },
-            modifier = Modifier.fillMaxWidth(), label = { Text("10-digit mobile number") },
-            leadingIcon = { Text("+91", color = Muted, fontWeight = FontWeight.SemiBold) },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            shape = RoundedCornerShape(14.dp)
-        )
+        Spacer(Modifier.height(20.dp)); BrandLockup(); Spacer(Modifier.height(35.dp))
+        Text(if (isSignUp) "Create your account" else "Login with email", fontSize = 27.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Text("Continue as $role", color = Muted); Spacer(Modifier.height(24.dp))
+        OutlinedTextField(value = email, onValueChange = { email = it.trim(); message = "" }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Email address") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = RoundedCornerShape(14.dp))
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(value = password, onValueChange = { password = it; message = "" }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Password") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), shape = RoundedCornerShape(14.dp))
         Spacer(Modifier.height(18.dp))
-        Button(
-            onClick = {
-                if (mobile.length != 10) { message = "Please enter a valid 10-digit mobile number." }
-                else {
-                    busy = true; message = ""
-                    scope.launch {
-                        try {
-                            val e164 = "+91$mobile"
-                            withContext(Dispatchers.IO) { requestSmsOtp(e164) }
-                            onOtpSent(e164)
-                        } catch (e: Exception) {
-                            message = e.message ?: "Could not send OTP. Please try again."
-                        } finally { busy = false }
-                    }
+        Button(onClick = {
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) message = "Please enter a valid email address."
+            else if (password.length < 6) message = "Password must be at least 6 characters."
+            else {
+                busy = true; message = ""
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) { if (isSignUp) createEmailAccount(email, password) else loginWithEmail(email, password) }
+                        if (result.first.isBlank()) { message = "Account created. Verify your email, then log in."; isSignUp = false }
+                        else onAuthenticated(email, result.first)
+                    } catch (e: Exception) { message = e.message ?: "Authentication failed. Please try again." }
+                    finally { busy = false }
                 }
-            },
-            enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(15.dp)
-        ) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            else Text("Send OTP")
+            }
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(15.dp)) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) else Text(if (isSignUp) "Create Account" else "Login")
         }
-        if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
-        Spacer(Modifier.height(14.dp))
-        Text("We will send a one-time verification code by SMS.", color = Muted, fontSize = 12.sp)
+        TextButton(onClick = { isSignUp = !isSignUp; message = "" }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (isSignUp) "Already have an account? Login" else "New here? Create an account")
+        }
+        if (message.isNotBlank()) Text(message, color = if (message.startsWith("Account created")) Purple else MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+        Spacer(Modifier.height(12.dp))
+        Text("Use your email address and password. New accounts may need email verification before login.", color = Muted, fontSize = 12.sp)
     }
 }
-
-@Composable
-private fun OtpScreen(phone: String, onBack: () -> Unit, onVerified: (String) -> Unit) {
-    var otp by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.Center) {
-        TextButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, null); Text(" Change number") }
-        Spacer(Modifier.height(20.dp))
-        BrandLockup()
-        Spacer(Modifier.height(35.dp))
-        Text("Verify your number", fontSize = 27.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Text("Enter the SMS code sent to $phone", color = Muted)
-        Spacer(Modifier.height(24.dp))
-        OutlinedTextField(
-            value = otp, onValueChange = { otp = it.filter(Char::isDigit).take(8); message = "" },
-            modifier = Modifier.fillMaxWidth(), label = { Text("OTP") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = RoundedCornerShape(14.dp)
-        )
-        Spacer(Modifier.height(18.dp))
-        Button(
-            onClick = {
-                if (otp.length !in 4..8) message = "Please enter the OTP received by SMS."
-                else {
-                    busy = true; message = ""
-                    scope.launch {
-                        try {
-                            val token = withContext(Dispatchers.IO) { verifySmsOtp(phone, otp) }
-                            onVerified(token)
-                        } catch (e: Exception) {
-                            message = e.message ?: "OTP verification failed. Please try again."
-                        } finally { busy = false }
-                    }
-                }
-            },
-            enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(15.dp)
-        ) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            else Text("Verify & Continue")
-        }
-        if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
-    }
+private fun createEmailAccount(email: String, password: String): Pair<String, String> {
+    val response = supabaseAuthRequest("/auth/v1/signup", JSONObject().put("email", email).put("password", password))
+    return Pair(response.optString("access_token"), response.optJSONObject("user")?.optString("id").orEmpty())
 }
-
-private fun requestSmsOtp(phone: String) {
-    val body = JSONObject().put("phone", phone).put("create_user", true)
-    supabaseAuthRequest("/auth/v1/otp", body)
+private fun loginWithEmail(email: String, password: String): Pair<String, String> {
+    val response = supabaseAuthRequest("/auth/v1/token?grant_type=password", JSONObject().put("email", email).put("password", password))
+    val token = response.optString("access_token")
+    if (token.isBlank()) throw IllegalStateException("Login did not return a session. Verify your email and try again.")
+    return Pair(token, response.optJSONObject("user")?.optString("id").orEmpty())
 }
-
-private fun verifySmsOtp(phone: String, otp: String): String {
-    val body = JSONObject().put("phone", phone).put("token", otp).put("type", "sms")
-    val response = supabaseAuthRequest("/auth/v1/verify", body)
-    return response.optString("access_token").takeIf { it.isNotBlank() }
-        ?: throw IllegalStateException("OTP verified but no login session was returned.")
-}
-
 private fun supabaseAuthRequest(path: String, body: JSONObject): JSONObject {
     val connection = (URL("$SUPABASE_URL$path").openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"
-        connectTimeout = 15000
-        readTimeout = 15000
-        doOutput = true
-        setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
-        setRequestProperty("Authorization", "Bearer $SUPABASE_PUBLISHABLE_KEY")
-        setRequestProperty("Content-Type", "application/json")
-        setRequestProperty("Accept", "application/json")
+        requestMethod = "POST"; connectTimeout = 15000; readTimeout = 15000; doOutput = true
+        setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY); setRequestProperty("Authorization", "Bearer $SUPABASE_PUBLISHABLE_KEY")
+        setRequestProperty("Content-Type", "application/json"); setRequestProperty("Accept", "application/json")
     }
     try {
         connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val status = connection.responseCode
         val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-        val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        val json = if (responseText.isBlank()) JSONObject() else JSONObject(responseText)
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val json = if (text.isBlank()) JSONObject() else JSONObject(text)
         if (status !in 200..299) {
-            val detail = json.optString("msg").ifBlank {
-                json.optString("message").ifBlank { json.optString("error_description").ifBlank { "Request failed ($status)." } }
-            }
+            val detail = json.optString("msg").ifBlank { json.optString("message").ifBlank { json.optString("error_description").ifBlank { "Request failed ($status)." } } }
             throw IllegalStateException(detail)
         }
         return json
-    } finally {
-        connection.disconnect()
-    }
+    } finally { connection.disconnect() }
 }
 
 @Composable
@@ -297,22 +226,22 @@ private fun StarterDashboard(role: String, hasSession: Boolean, onLogout: () -> 
         }
         Spacer(Modifier.height(30.dp))
         Text("Welcome to Starlette", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Text("Mobile number verified successfully.", color = Muted)
+        Text("Email login successful.", color = Muted)
         Spacer(Modifier.height(22.dp))
         Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
             Column(Modifier.padding(20.dp)) {
                 Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Purple, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.height(12.dp))
-                Text(if (role == "HR / Employer") "Employer approval pending" else "Phone verified", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp)
+                Text(if (role == "HR / Employer") "Employer approval pending" else "Welcome aboard", fontWeight = FontWeight.Bold, color = Ink, fontSize = 18.sp)
                 Text(
                     if (role == "HR / Employer") "Your employer account must be reviewed by the Super Admin. Job posting will remain locked until approval."
-                    else "Your phone login is active. Profile setup, job discovery and application tracking will be connected in the next development phase.",
+                    else "Your email login is active. Profile setup, job discovery and application tracking will be connected in the next development phase.",
                     color = Muted, fontSize = 13.sp
                 )
             }
         }
         Spacer(Modifier.height(20.dp))
-        Text("Authentication connected", color = Purple, fontWeight = FontWeight.SemiBold)
-        Text("Supabase SMS OTP verification is active in the app code. Database-backed roles, employer approval policies and persistent secure sessions are still to be configured before production use.", color = Muted, fontSize = 12.sp)
+        Text("Email authentication connected", color = Purple, fontWeight = FontWeight.SemiBold)
+        Text("Supabase email/password authentication is connected. Database-backed roles, employer approval policies and persistent secure sessions are still to be configured before production use.", color = Muted, fontSize = 12.sp)
     }
 }
