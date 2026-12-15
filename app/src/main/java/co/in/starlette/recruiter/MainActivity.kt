@@ -624,7 +624,7 @@ private fun loadEmployerJobs(userId: String, token: String): List<EmployerJob> {
             r.optString("location"), r.optString("employment_type"),
             r.opt("salary_min").takeUnless { it == null || it == JSONObject.NULL }?.toString().orEmpty(),
             r.opt("salary_max").takeUnless { it == null || it == JSONObject.NULL }?.toString().orEmpty(),
-            r.opt("openings", 1).toString(), r.optString("experience_required"),
+            r.optInt("openings", 1).toString(), r.optString("experience_required"),
             r.optString("qualification"),
             r.optJSONArray("skills")?.let { a -> (0 until a.length()).joinToString(", ") { a.optString(it) } }.orEmpty(),
             r.optString("status", "open")
