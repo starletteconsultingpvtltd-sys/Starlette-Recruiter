@@ -366,7 +366,7 @@ private fun StarterDashboard(role: String, hasSession: Boolean, accessToken: Str
         }
         if (accountState?.role == "job_seeker" && accountState?.accountStatus == "active" && loadError.isBlank() && !loading) {
             Spacer(Modifier.height(22.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { JobSeekerProfileEditor(userId = userId, token = accessToken); JobSeekerWorkspace(userId = userId, token = accessToken) }
+            JobSeekerWorkspace(userId = userId, token = accessToken)
         }
         if (accountState?.role == "employer" && accountState?.employerStatus == "pending" && loadError.isBlank() && !loading) {
             Spacer(Modifier.height(22.dp))
@@ -410,7 +410,7 @@ private fun saveJobSeekerProfile(userId: String, token: String, fullName: String
 }
 
 @Composable
-private fun JobSeekerProfileEditor(userId: String, token: String) {
+private fun JobSeekerProfileEditor(userId: String, token: String, onSaved: () -> Unit) {
     var fullName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var city by remember { mutableStateOf("") }
@@ -459,6 +459,7 @@ private fun JobSeekerProfileEditor(userId: String, token: String) {
                         try {
                             withContext(Dispatchers.IO) { saveJobSeekerProfile(userId, token, fullName, phone, city, state, education, skills, experience, resumeUrl) }
                             message = "Profile saved successfully."
+                            onSaved()
                         } catch (e: Exception) { message = e.message ?: "Unable to save profile." }
                         finally { saving = false }
                     }
@@ -895,17 +896,42 @@ private fun JobSeekerWorkspace(userId: String, token: String) {
     }
     LaunchedEffect(userId, token) { refresh() }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Your career workspace", color = Ink, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("jobs" to "Find Jobs", "saved" to "Saved Jobs", "mine" to "My Applications").forEach { item ->
-                Surface(Modifier.weight(1f).clickable { tab = item.first; selected = null }, color = if (tab == item.first) DeepPurple else Color.White, shape = RoundedCornerShape(13.dp)) {
-                    Text(item.second, Modifier.padding(13.dp), color = if (tab == item.first) Color.White else Muted, fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text("Your career workspace", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        Text("Everything you need, organised in one place.", color = Muted, fontSize = 12.sp)
+        val sections = listOf(
+            Triple("jobs", "Find Jobs", Icons.Rounded.Work),
+            Triple("saved", "Saved Jobs", Icons.Rounded.Bookmark),
+            Triple("mine", "My Applications", Icons.Rounded.Assignment),
+            Triple("profile", "My Profile", Icons.Rounded.Person)
+        )
+        sections.chunked(2).forEach { rowItems ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                rowItems.forEach { item ->
+                    val active = tab == item.first
+                    Card(
+                        Modifier.weight(1f).clickable { tab = item.first; selected = null },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = if (active) Color(0xFFEDE4FF) else Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (active) 2.dp else 0.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(38.dp).background(if (active) DeepPurple else Color(0xFFF2EDFA), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                Icon(item.third, contentDescription = item.second, tint = if (active) Color.White else Purple, modifier = Modifier.size(21.dp))
+                            }
+                            Spacer(Modifier.width(9.dp))
+                            Text(item.second, color = if (active) DeepPurple else Ink, fontWeight = FontWeight.Bold, fontSize = 11.sp, lineHeight = 14.sp)
+                        }
+                    }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = { scope.launch { refresh() } }, enabled = !loading) { Text("Refresh") } }
+        if (tab != "profile") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = { scope.launch { refresh() } }, enabled = !loading) { Icon(Icons.Rounded.Refresh, contentDescription = null); Spacer(Modifier.width(4.dp)); Text("Refresh") } }
+        }
         if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-        if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+        if (tab == "profile") {
+            JobSeekerProfileEditor(userId = userId, token = token, onSaved = { tab = "jobs"; message = "Profile saved successfully." })
+        } else if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         else if (tab == "jobs") {
             if (selected == null) {
                 OutlinedTextField(value = jobSearch, onValueChange = { jobSearch = it }, label = { Text("Search job, skill or city") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp), leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) })
